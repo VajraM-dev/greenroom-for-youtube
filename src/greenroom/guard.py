@@ -10,7 +10,7 @@ GREENROOM_AGENTS = {"research-synth", "packager", "scripter", "researcher"}
 
 
 def _norm(path: str) -> PurePath:
-    return PurePath(os.path.normcase(path))  # case-insensitive compare on Windows
+    return PurePath(os.path.normcase(path).casefold())  # case-insensitive compare (Windows, macOS APFS)
 
 
 def write_decision(data: dict) -> str | None:

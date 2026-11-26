@@ -2,11 +2,11 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Write|Edit",
+        "matcher": "Write|Edit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --project \"${CLAUDE_PLUGIN_ROOT}\" greenroom guard-write",
+            "command": "uv run --project \"${CLAUDE_PLUGIN_ROOT}\" greenroom guard-write || { echo 'greenroom write guard unavailable; blocking the write' >&2; exit 2; }",
             "timeout": 30
           }
         ]

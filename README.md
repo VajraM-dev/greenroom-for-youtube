@@ -38,11 +38,11 @@ Google Cloud Console → new project → enable **YouTube Data API v3** → Cred
 - macOS/Linux: `export YOUTUBE_API_KEY=<key>` in your shell profile
 
 ### Permissions
-The plugin runs its CLI through Bash. To skip the prompt for it, allow only that CLI in `.claude/settings.json`:
+The plugin runs its CLI through Bash. To skip the prompt for it, allow only that CLI, pinned to the plugin path exactly as Claude sends it (quotes included; the first permission prompt shows the exact text), in `.claude/settings.json`:
 ```json
-{ "permissions": { "allow": ["Bash(uv run --project * greenroom *)"] } }
+{ "permissions": { "allow": ["Bash(uv run --project \"C:/Users/me/.claude/plugins/cache/greenroom/greenroom/0.1.0\" greenroom *)"] } }
 ```
-Narrower: replace the `*` after `--project` with the plugin path exactly as Claude sends it (quotes included), e.g. `Bash(uv run --project "C:/Users/me/.claude/plugins/cache/greenroom/greenroom/0.1.0" greenroom *)`; the first permission prompt shows the exact text. Do **not** allow `Bash(uv run:*)` or `Bash(uv run *)`: `uv run` executes any program, so that rule approves arbitrary commands.
+Do **not** use a wildcard in place of the path (`--project *` can also match extra `uv` flags such as `--with`), and do **not** allow `Bash(uv run:*)` or `Bash(uv run *)`: `uv run` executes any program, so those rules approve arbitrary commands. Update the path when the plugin version changes.
 
 A bundled hook (`hooks/hooks.json`) checks every Write/Edit: greenroom's own agents (which read untrusted blog text and YouTube titles) may write only under `.cache/`, and no one may write inside `.git/`. Other writes go through your normal permission prompts.
 

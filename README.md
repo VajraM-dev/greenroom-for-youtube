@@ -59,6 +59,8 @@ Google Cloud Console → new project → enable **YouTube Data API v3** → Cred
 - Outlier baselines use the median of a channel's last 50 uploads, mixing Shorts and long-form.
 - Blog extraction works on server-rendered pages; for others, save the post as `.md`.
 - Chapter timestamps are filled in by you after the edit.
+- Browser fallback (`browser: true`, opt-in) lets an agent that can run shell commands read YouTube pages, so approve with care.
+- The URL fetch checks DNS once before connecting, so a DNS-rebinding window remains. Only paste URLs you trust.
 
 ## Development
 ```

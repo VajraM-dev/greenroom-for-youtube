@@ -256,6 +256,29 @@ def cmd_learnings_add(ws, a):
             "git_warning": git_commit(ws, [path], f"profiles: learning for {a.channel}")}
 
 
+def cache_path(ws, value, flag):
+    path = (ws / value).resolve()
+    if not path.is_relative_to((ws / ".cache").resolve()):
+        raise UserError(f"{flag} must be inside .cache/: {value}")
+    return path
+
+
+def keyword_from_file(ws, value, index):
+    # The research agent has Bash; it passes a path and index so it never sees the (untrusted) keyword text.
+    if index is None:
+        raise UserError("--q-file needs --index")
+    try:
+        keywords = json.loads(cache_path(ws, value, "--q-file").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise UserError(f"cannot read --q-file {value}: {exc}") from None
+    if not isinstance(keywords, list) or not 0 <= index < len(keywords):
+        raise UserError(f"--index {index} out of range for {value}")
+    kw = keywords[index]
+    if not isinstance(kw, str) or not 0 < len(kw) <= 100 or "\n" in kw or "\r" in kw:
+        raise UserError(f"keyword {index} in {value} must be one line of 1-100 characters")
+    return kw
+
+
 def cmd_api(ws, a):
     s = settings_for(ws, item_dir(ws, a.item) if a.item else None)
     if a.api_cmd == "usage":
@@ -265,7 +288,7 @@ def cmd_api(ws, a):
     region = getattr(a, "region", None) or s.get("region")
     if a.api_cmd == "keyword":
         max_channels = a.max_channels or s["api_budget"].get("max_channels_per_keyword", 5)
-        data = keyword_research(yt, a.q, language=language, region=region, max_channels=max_channels)
+        data = keyword_research(yt, a.q if a.q is not None else keyword_from_file(ws, a.q_file, a.index), language=language, region=region, max_channels=max_channels)
     elif a.api_cmd == "search":
         data = yt.search(a.q, language=language, region=region)
     elif a.api_cmd == "videos":
@@ -279,12 +302,11 @@ def cmd_api(ws, a):
     out = with_usage(yt, data)
     if getattr(a, "out", None):
         # The research agent has Bash; it gets only this summary, never the untrusted titles in the file.
-        path = (ws / a.out).resolve()
-        if not path.is_relative_to((ws / ".cache").resolve()):
-            raise UserError(f"--out must be inside .cache/: {a.out}")
+        path = cache_path(ws, a.out, "--out")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
-        return {"out": a.out, "videos": len(data["videos"]), "usage": out["usage"]}
+        videos = data["videos"] if isinstance(data, dict) else data
+        return {"out": a.out, "videos": len(videos), "usage": out["usage"]}
     return out
 
 
@@ -376,12 +398,19 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--run", required=True)
         s.add_argument("--item")
         s.set_defaults(func=cmd_api)
-        if name in ("search", "keyword"):
+        if name == "search":
             s.add_argument("--q", required=True)
+        if name == "keyword":
+            q = s.add_mutually_exclusive_group(required=True)
+            q.add_argument("--q")
+            q.add_argument("--q-file", help="JSON list of keywords inside .cache/; use with --index")
+            s.add_argument("--index", type=int)
+        if name in ("search", "keyword"):
             s.add_argument("--language")
             s.add_argument("--region")
         if name == "keyword":
             s.add_argument("--max-channels", type=int)
+        if name in ("keyword", "videos", "playlist"):
             s.add_argument("--out", help="write the full result here; print only a summary")
         if name == "videos":
             s.add_argument("--ids", nargs="+", required=True)

@@ -38,7 +38,8 @@ def test_full_light_flow(ws, capsys):
     draft = ws / ".cache" / "drafts" / "d.md"
     draft.parent.mkdir(parents=True)
     draft.write_text("## deliverable: title.txt\nनिवृत्तीचे धडे\n", encoding="utf-8")
-    assert run(capsys, "stage", "file", "--item", item, "--stage", "packaging", "--draft", str(draft), "--reason", "first")[0] == 0
+    assert run(capsys, "stage", "file", "--item", item, "--stage", "packaging", "--draft", ".cache/drafts/d.md", "--reason", "first",
+               "--based-on", "01-demand.v1.md")[0] == 0
     assert run(capsys, "video", "next", "--item", item)[1]["next"]["stage"] == "script"
     code, exp = run(capsys, "export", "--item", item)
     assert code == 0 and "title.txt" in exp["files"]
@@ -52,10 +53,11 @@ def test_plan_promotion(ws, capsys):
         "--niche", "AI", "--no-lookup")
     code, plan = run(capsys, "plan", "new", "--channel", "vajratech", "--idea", "AI PM course")
     assert code == 0
-    draft = ws / "plan.md"
+    draft = ws / ".cache" / "drafts" / "plan.md"
+    draft.parent.mkdir(parents=True)
     draft.write_text("# AI PM course\n\n## Episodes\n\n### Episode 1: What an AI PM does\nConcept one\n\n"
                      "### Episode 2: Evals for PMs\nConcept two\n\n## Production order\n1, 2\n", encoding="utf-8")
-    run(capsys, "stage", "file", "--item", plan["item"], "--stage", "plan", "--draft", str(draft), "--reason", "v1")
+    run(capsys, "stage", "file", "--item", plan["item"], "--stage", "plan", "--draft", ".cache/drafts/plan.md", "--reason", "v1")
     code, vid = run(capsys, "video", "new", "--channel", "vajratech", "--from-plan", f"{plan['item']}#ep2")
     assert code == 0 and vid["title"] == "Evals for PMs"
     src = (ws / vid["item"] / "stages" / "00-source.v1.md").read_text(encoding="utf-8")
@@ -181,3 +183,47 @@ def test_playlist_out_hides_results(ws, capsys, monkeypatch):
     run(capsys, "workspace", "init")
     code, out = run(capsys, "api", "playlist", "--run", "r1", "--id", "PL", "--out", ".cache/research/p/pl.json")
     assert code == 0 and out["videos"] == 1 and "IGNORE" not in json.dumps(out)
+
+
+def test_stage_file_rejects_bad_draft_and_based_on(ws, capsys):
+    run(capsys, "workspace", "init")
+    add_pramod(capsys)
+    item = run(capsys, "video", "new", "--channel", "pramod", "--input", "Topic")[1]["item"]
+    (ws / ".cache" / "drafts").mkdir(parents=True)
+    (ws / ".cache" / "drafts" / "d.md").write_text("x", encoding="utf-8")
+    (ws / "d.md").write_text("x", encoding="utf-8")
+    base = ["stage", "file", "--item", item, "--stage", "packaging", "--reason", "r"]
+    assert run(capsys, *base, "--draft", "d.md")[0] == 2
+    assert run(capsys, *base, "--draft", str(ws / ".cache" / "drafts" / "d.md"))[0] == 2  # absolute
+    code, out = run(capsys, *base, "--draft", ".cache/drafts/d.md", "--based-on", "x; rm -rf /")
+    assert code == 2 and "--based-on" in out["message"]
+
+
+@pytest.mark.parametrize("value", ["//host/share/x", r"\\host\share\x","C:/x", "/etc/x", "C:x"])
+def test_anchored_paths_rejected_before_resolve(ws, capsys, monkeypatch, value):
+    run(capsys, "workspace", "init")
+    monkeypatch.setenv("YOUTUBE_API_KEY", "K")
+    monkeypatch.setattr("greenroom.cli.Path.resolve", lambda self: 1 / 0)  # must not be reached
+    assert run(capsys, "video", "next", "--item", value)[0] == 2
+    assert run(capsys, "api", "keyword", "--run", "r", "--q-file", value, "--index", "0")[0] == 2
+
+
+def test_out_must_be_research_json(ws, capsys, monkeypatch):
+    monkeypatch.setenv("YOUTUBE_API_KEY", "K")
+    monkeypatch.setattr("greenroom.cli.playlist_report", lambda yt, i: {"videos": []})
+    run(capsys, "workspace", "init")
+    for out in (".cache/research/p/pl.txt", ".cache/api/pl.json", ".cache/drafts/pl.json"):
+        assert run(capsys, "api", "playlist", "--run", "r1", "--id", "PL", "--out", out)[0] == 2
+
+
+def test_ids_and_reserved_names_validated(ws, capsys, monkeypatch):
+    monkeypatch.setenv("YOUTUBE_API_KEY", "K")
+    seen = []
+    monkeypatch.setattr("greenroom.cli.YouTube.videos", lambda self, ids: seen.append(ids) or [])
+    run(capsys, "workspace", "init")
+    assert run(capsys, "api", "videos", "--run", "r1", "--ids", "aaa,b-b", "c_c")[0] == 0
+    assert seen == [["aaa", "b-b", "c_c"]]
+    assert run(capsys, "api", "videos", "--run", "r1", "--ids", "a;b")[0] == 2
+    assert run(capsys, "api", "playlist", "--run", "r1", "--id", "PL&x=1")[0] == 2
+    code, out = run(capsys, "plan", "new", "--channel", "con", "--idea", "x")
+    assert code == 2 and "reserved" in out["message"]

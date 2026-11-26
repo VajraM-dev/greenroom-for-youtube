@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import time
 from pathlib import Path
 
 import httpx
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 5
+TOTAL_TIMEOUT = 60  # seconds for the whole fetch; the per-read timeout alone allows a slow drip
 TEXT_SUFFIXES = {".md", ".markdown", ".txt"}
 
 
@@ -42,8 +44,15 @@ def _check_public(url: httpx.URL) -> None:
 
 def _get(url: str, transport=None) -> str:
     current = httpx.URL(url)
+    deadline = time.monotonic() + TOTAL_TIMEOUT
+
+    def check_deadline():
+        if time.monotonic() > deadline:
+            raise SourceError(f"{url} took longer than {TOTAL_TIMEOUT} s; save the post as a .md file")
+
     with httpx.Client(follow_redirects=False, timeout=30, headers={"User-Agent": "greenroom/0.1"}, transport=transport) as client:
         for _ in range(MAX_REDIRECTS + 1):
+            check_deadline()
             _check_public(current)
             with client.stream("GET", current) as resp:
                 if resp.is_redirect:
@@ -54,6 +63,7 @@ def _get(url: str, transport=None) -> str:
                 body = bytearray()
                 for chunk in resp.iter_bytes():
                     body += chunk
+                    check_deadline()
                     if len(body) > MAX_BYTES:
                         raise SourceError(f"{url} is larger than {MAX_BYTES // (1024 * 1024)} MB; save the post as a .md file")
                 return body.decode(resp.encoding or "utf-8", errors="replace")

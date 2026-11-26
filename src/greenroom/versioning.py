@@ -1,8 +1,10 @@
 """Versioned stage files, HISTORY.md, INDEX.md and local git commits. Nothing is ever overwritten."""
 from __future__ import annotations
 
+import functools
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pendulum
@@ -56,12 +58,20 @@ def append_history(item_dir: Path, line: str) -> Path:
     return path
 
 
+@functools.cache
+def _no_hooks_dir() -> str:
+    """An empty directory for core.hooksPath, removed when the process exits."""
+    _no_hooks_dir.tmp = tempfile.TemporaryDirectory(prefix="greenroom-nohooks-")
+    return _no_hooks_dir.tmp.name
+
+
 def git_commit(ws: Path, paths: list[Path], message: str) -> str | None:
     """Commit to the workspace's local repo. Returns a warning instead of raising, so files are never lost."""
+    # Never run repo hooks or an fsmonitor command: the workspace may contain files written from untrusted text.
+    git = ["git", "-C", str(ws), "-c", f"core.hooksPath={_no_hooks_dir()}", "-c", "core.fsmonitor=false"]
     try:
-        subprocess.run(["git", "-C", str(ws), "add", "--", *[str(p) for p in paths]],
-                       check=True, capture_output=True, text=True)
-        result = subprocess.run(["git", "-C", str(ws), "commit", "-q", "-m", message], capture_output=True, text=True)
+        subprocess.run([*git, "add", "--", *[str(p) for p in paths]], check=True, capture_output=True, text=True)
+        result = subprocess.run([*git, "commit", "-q", "-m", message], capture_output=True, text=True)
     except (OSError, subprocess.CalledProcessError) as exc:
         return f"git unavailable: {getattr(exc, 'stderr', '') or exc}".strip()
     output = result.stdout + result.stderr

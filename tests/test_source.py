@@ -74,3 +74,9 @@ def test_non_text_file_refused(tmp_path):
     p.write_text("{}", encoding="utf-8")
     with pytest.raises(SourceError, match="only .md"):
         read_input(str(p))
+
+
+def test_total_fetch_deadline(monkeypatch):
+    monkeypatch.setattr(source, "TOTAL_TIMEOUT", -1)
+    with pytest.raises(SourceError, match="took longer"):
+        read_input("https://example.com/x", transport=transport())

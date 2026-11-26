@@ -10,14 +10,17 @@ dependencies = [
   "pendulum>=3.0",
   "trafilatura>=1.12",
   "anyascii>=0.3.2",
-  "filelock>=3.13",
+  "filelock>=4.2.1",
+  "urllib3>=2.8",
+  "lxml>=6.1",
+  "certifi>=2026.10.18",
 ]
 
 [project.scripts]
-greenroom = "greenroom.cli:main"
+greenroom = "greenroom.guard:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=9.0.3"]
 
 [build-system]
 requires = ["hatchling"]
@@ -28,3 +31,6 @@ packages = ["src/greenroom"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv]
+exclude-newer = "2026-11-19T00:00:00Z"  # keep locked packages at least a week old

@@ -23,7 +23,6 @@ Each video is a folder `videos/<channel>/<date>_<slug>/` with versioned stage fi
 - [uv](https://docs.astral.sh/uv/)
 - git
 - A YouTube Data API v3 key for full-depth research (free: 10,000 units/day). Light depth needs no key.
-- Optional: the `agent-browser` skill, used only if you choose browser research when the API budget runs out.
 
 ## Install (per project folder)
 ```
@@ -37,6 +36,15 @@ mkdir my-channel && cd my-channel && claude
 Google Cloud Console → new project → enable **YouTube Data API v3** → Credentials → **API key** → restrict to YouTube Data API v3. Store it as an environment variable, never in the repo:
 - Windows: `setx YOUTUBE_API_KEY "<key>"` then restart your terminal
 - macOS/Linux: `export YOUTUBE_API_KEY=<key>` in your shell profile
+
+### Permissions
+The plugin runs its CLI through Bash. To skip the prompt for it, allow only that CLI in `.claude/settings.json`:
+```json
+{ "permissions": { "allow": ["Bash(uv run --project * greenroom *)"] } }
+```
+Narrower: replace the `*` after `--project` with the plugin path exactly as Claude sends it (quotes included), e.g. `Bash(uv run --project "C:/Users/me/.claude/plugins/cache/greenroom/greenroom/0.1.0" greenroom *)`; the first permission prompt shows the exact text. Do **not** allow `Bash(uv run:*)` or `Bash(uv run *)`: `uv run` executes any program, so that rule approves arbitrary commands.
+
+A bundled hook (`hooks/hooks.json`) checks every Write/Edit: it blocks writes to `.git/`, `.claude/`, `CLAUDE.md`, `profiles/` and outside the project, and limits greenroom's agents to `.cache/`.
 
 ## Use
 ```
@@ -55,13 +63,12 @@ Google Cloud Console → new project → enable **YouTube Data API v3** → Cred
 - `stages.<stage>: off | light | full` — light never calls the API.
 - `blog_edit: suggest | edit | package-only`
 - `language`, `script_style` (e.g. `mr` + `devanagari`)
-- `api_budget`: `per_run_units` (1500), `daily_cap_units` (5000), `max_searches` (10). When a limit is hit, the plugin pauses and asks: raise, use the browser, or stop.
+- `api_budget`: `per_run_units` (1500), `daily_cap_units` (5000), `max_searches` (10). When a limit is hit, the plugin pauses and asks: raise the budget or stop.
 
 ## Known limits
 - Outlier baselines use the median of a channel's last 50 uploads, mixing Shorts and long-form.
 - Blog extraction works on server-rendered pages; for others, save the post as `.md`.
 - Chapter timestamps are filled in by you after the edit.
-- Browser fallback (`browser: true`, opt-in) lets an agent that can run shell commands read YouTube pages, so approve with care.
 - The URL fetch checks DNS once before connecting, so a DNS-rebinding window remains. Only paste URLs you trust.
 
 ## Development

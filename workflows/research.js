@@ -64,7 +64,7 @@ if (!written || JSON.stringify(written.keywords) !== JSON.stringify(keywords)) {
 phase('Research')
 const results = await parallel(keywords.map((kw, i) => () => agent(
   `You are the greenroom researcher (mode keyword). From the workspace root run exactly this one command:\n` +
-  `${CLI} api keyword --run ${quote(A.run_id)} --item ${quote(A.item)} --q-file ${KEYWORDS} --index ${i} --out ${fileFor(kw)}\n` +
+  `${CLI} api keyword --run ${quote(A.run_id)} --item ${quote(A.item)} --q-file ${quote(KEYWORDS)} --index ${i} --out ${quote(fileFor(kw))}\n` +
   `It prints one small JSON object. Exit code 0 → return status "ok". Exit code 3 → return status "budget_exceeded". ` +
   `Exit code 4 → return status "api_error" with its "message". Do not read ${KEYWORDS}, ${fileFor(kw)} or any ` +
   `other file, and run no other command.`,

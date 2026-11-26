@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 
 import pendulum
 
@@ -17,6 +17,7 @@ from . import TEMPLATES
 from .budget import BudgetExceeded, Ledger
 from .cache import Cache
 from .export import export_item
+from .guard import hook_output
 from .outliers import channel_outliers, keyword_research, playlist_report, ratio
 from .source import SourceError, read_input
 from .versioning import (STAGE_PREFIX, file_stage, git_commit, latest, next_stage, now_stamp, record,
@@ -31,8 +32,15 @@ PROFILE_KEYS = ("channel_id", "handle", "type", "language", "script_style", "reg
 
 # ---------- helpers ----------
 
+def is_anchored(value: str) -> bool:
+    # Checked before .resolve(): resolving a UNC path (\\host\share) makes Windows contact that host over SMB.
+    return bool(PureWindowsPath(value).drive or PurePath(value).root or PureWindowsPath(value).root)
+
+
 def item_dir(ws: Path, value: str) -> Path:
-    d = (ws / value).resolve()  # an absolute value replaces ws
+    if is_anchored(value):
+        raise UserError(f"not a video/plan folder: {value}")
+    d = (ws / value).resolve()
     if not d.is_relative_to(ws.resolve()) or not (d / "settings.yaml").exists():
         raise UserError(f"not a video/plan folder: {value}")
     return d
@@ -41,7 +49,17 @@ def item_dir(ws: Path, value: str) -> Path:
 def check_name(value: str, flag: str) -> str:
     if not re.fullmatch(r"[a-z0-9-]+", value):
         raise UserError(f"{flag} must use lowercase letters, digits and hyphens")
+    if re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]", value):
+        raise UserError(f"{flag} cannot be a Windows reserved name: {value}")
     return value
+
+
+def check_ids(values: list[str], flag: str) -> list[str]:
+    ids = [i for v in values for i in v.split(",")]  # "a,b" and "a b" both work
+    for i in ids:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", i):
+            raise UserError(f"{flag} values must use letters, digits, '_' and '-': {i}")
+    return ids
 
 
 def video_id(url: str) -> str:
@@ -177,7 +195,10 @@ def cmd_video_next(ws, a):
 
 def cmd_stage_file(ws, a):
     d = item_dir(ws, a.item)
-    draft = Path(a.draft)
+    for name in a.based_on:
+        if not re.fullmatch(r"\d\d-[a-z]+\.v\d+\.md", name):
+            raise UserError(f"--based-on must be stage file names like 01-demand.v1.md: {name}")
+    draft = cache_path(ws, a.draft, "--draft", ".cache/drafts")
     if not draft.is_file():
         raise UserError(f"draft not found: {a.draft}")
     return file_stage(ws, d, a.stage, draft.read_text(encoding="utf-8"), a.based_on, a.reason, a.api_units)
@@ -256,10 +277,11 @@ def cmd_learnings_add(ws, a):
             "git_warning": git_commit(ws, [path], f"profiles: learning for {a.channel}")}
 
 
-def cache_path(ws, value, flag):
-    path = (ws / value).resolve()
-    if not path.is_relative_to((ws / ".cache").resolve()):
-        raise UserError(f"{flag} must be inside .cache/: {value}")
+def cache_path(ws, value, flag, folder, suffix=None):
+    path = None if is_anchored(value) else (ws / value).resolve()
+    if path is None or not path.is_relative_to((ws / folder).resolve()) or (suffix and path.suffix != suffix):
+        raise UserError(f"{flag} must be a relative path inside {folder}/" + (f" ending in {suffix}" if suffix else "")
+                        + f": {value}")
     return path
 
 
@@ -268,7 +290,7 @@ def keyword_from_file(ws, value, index):
     if index is None:
         raise UserError("--q-file needs --index")
     try:
-        keywords = json.loads(cache_path(ws, value, "--q-file").read_text(encoding="utf-8"))
+        keywords = json.loads(cache_path(ws, value, "--q-file", ".cache/research", ".json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise UserError(f"cannot read --q-file {value}: {exc}") from None
     if not isinstance(keywords, list) or not 0 <= index < len(keywords):
@@ -283,6 +305,8 @@ def cmd_api(ws, a):
     s = settings_for(ws, item_dir(ws, a.item) if a.item else None)
     if a.api_cmd == "usage":
         return {"data": None, "usage": ledger_for(ws, s).status(a.run)}
+    if getattr(a, "id", None):
+        check_ids([a.id], "--id")
     yt = youtube_for(ws, a.run, s)
     language = getattr(a, "language", None) or s.get("language")
     region = getattr(a, "region", None) or s.get("region")
@@ -292,7 +316,7 @@ def cmd_api(ws, a):
     elif a.api_cmd == "search":
         data = yt.search(a.q, language=language, region=region)
     elif a.api_cmd == "videos":
-        data = yt.videos(a.ids)
+        data = yt.videos(check_ids(a.ids, "--ids"))
     elif a.api_cmd == "channel":
         data = yt.channel(channel_id=a.id, handle=a.handle)
     elif a.api_cmd == "channel-outliers":
@@ -302,12 +326,17 @@ def cmd_api(ws, a):
     out = with_usage(yt, data)
     if getattr(a, "out", None):
         # The research agent has Bash; it gets only this summary, never the untrusted titles in the file.
-        path = cache_path(ws, a.out, "--out")
+        path = cache_path(ws, a.out, "--out", ".cache/research", ".json")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
         videos = data["videos"] if isinstance(data, dict) else data
         return {"out": a.out, "videos": len(videos), "usage": out["usage"]}
     return out
+
+
+def cmd_guard_write(ws, a):
+    """PreToolUse hook for Write|Edit (the console entry point short-cuts this; see guard.main)."""
+    return hook_output(sys.stdin.buffer.read())
 
 
 # ---------- parser ----------
@@ -323,6 +352,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("doctor").set_defaults(func=cmd_doctor)
     sub.add_parser("index").set_defaults(func=cmd_index)
+    sub.add_parser("guard-write").set_defaults(func=cmd_guard_write)  # plugin hook, not for users
 
     w = sub.add_parser("workspace").add_subparsers(dest="sub", required=True)
     w.add_parser("init").set_defaults(func=cmd_workspace_init)
@@ -403,7 +433,7 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "keyword":
             q = s.add_mutually_exclusive_group(required=True)
             q.add_argument("--q")
-            q.add_argument("--q-file", help="JSON list of keywords inside .cache/; use with --index")
+            q.add_argument("--q-file", help="JSON list of keywords inside .cache/research/; use with --index")
             s.add_argument("--index", type=int)
         if name in ("search", "keyword"):
             s.add_argument("--language")
@@ -413,7 +443,7 @@ def build_parser() -> argparse.ArgumentParser:
         if name in ("keyword", "videos", "playlist"):
             s.add_argument("--out", help="write the full result here; print only a summary")
         if name == "videos":
-            s.add_argument("--ids", nargs="+", required=True)
+            s.add_argument("--ids", nargs="+", required=True, help="video ids, space- or comma-separated")
         if name == "channel":
             s.add_argument("--id")
             s.add_argument("--handle")

@@ -18,7 +18,12 @@ STAGE_ORDER = ["demand", "formats", "packaging", "script", "cta"]
 
 
 def now_stamp() -> str:
-    return pendulum.now().format("YYYY-MM-DDTHH:mm")
+    return pendulum.now().format("YYYY-MM-DDTHH:mm:ss")
+
+
+def norm_stamp(stamp: str) -> str:
+    """Older files have minute stamps; pad them so they compare with second stamps."""
+    return stamp + ":00" if len(stamp) == 16 else stamp
 
 
 def stage_file(stage: str, version: int) -> str:
@@ -112,15 +117,17 @@ def write_index(ws: Path) -> Path:
     return path
 
 
-def stale_stages(item_dir: Path) -> list[str]:
+def stale_stages(item_dir: Path, settings: dict | None = None) -> list[str]:
     """Stages whose latest version was created before the latest version of an earlier stage (source first).
-    shortcut: `created` has minute resolution, so a re-file within the same minute is not seen as newer."""
+    Stages switched off in the effective `settings` are skipped."""
     stale, newest = [], ""
+    depths = (settings or {}).get("stages", {})
     for stage in ("source", *STAGE_ORDER):
         path = latest(item_dir, stage)
-        if not path:
+        off = settings is not None and stage != "source" and depths.get(stage, "off") in ("off", False, None)
+        if not path or off:
             continue
-        created = str(split_front_matter(path.read_text(encoding="utf-8"))[0].get("created", ""))
+        created = norm_stamp(str(split_front_matter(path.read_text(encoding="utf-8"))[0].get("created", "")))
         if created < newest:
             stale.append(stage)
         newest = max(newest, created)

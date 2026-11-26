@@ -24,6 +24,7 @@ Follow `## Talking to the user` in `${CLAUDE_PLUGIN_ROOT}/skills/video/SKILL.md`
 8. AskUserQuestion: "Make my first video now (Recommended)" · "Plan a series" · "Set up YouTube data (2 minutes)" (only without a key) · "Done for now".
    - First video → read `${CLAUDE_PLUGIN_ROOT}/skills/video/SKILL.md`, follow **New video**.
    - Plan → read `${CLAUDE_PLUGIN_ROOT}/skills/plan/SKILL.md` and follow it.
+   - Set up YouTube data → **YouTube data setup** below.
    - Done → "Type /greenroom:video whenever you're ready."
 
 To change a channel setting later: `greenroom channel set --name '<profile>' --key '<key>' --value '<value>'`, confirmed in one plain sentence.
@@ -37,3 +38,5 @@ Walk through it in plain steps, one message:
 3. Close **every** terminal window, including this one. Open a new terminal, start Claude Code again in this folder and type /greenroom:video. (Windows only picks up the key in newly opened terminals.)
 If the user pastes a key into the chat anyway: do not use or repeat it; tell them it is now in this conversation's log and to delete that key in Google Cloud and create a new one.
 End with AskUserQuestion: "I'll do it now and come back" · "Skip — keep research quick".
+- "I'll do it now and come back" → reply "Saved. Type /greenroom:video when you're back." and end.
+- "Skip — keep research quick" → reached from the video skill's Research depth: apply `greenroom settings set --item '<folder>' --preset quick` and continue its **Run**. Reached from step 8: ask step 8's choice again.

@@ -62,3 +62,10 @@ def test_corrupt_ledger_is_an_error_not_a_reset(tmp_path):
     with pytest.raises(UserError, match="quota.json"):
         ledger(tmp_path).charge("r1", "search")
     assert (tmp_path / "quota.json").read_text(encoding="utf-8") == "{not json"
+
+
+def test_caps_are_clamped(tmp_path):
+    l = ledger(tmp_path, {"per_run_units": 99999, "daily_cap_units": 50000, "max_searches": 10})
+    assert l.daily_cap == 10000 and l.per_run == 10000
+    l = ledger(tmp_path, {"per_run_units": 6000, "daily_cap_units": 5000, "max_searches": 10})
+    assert l.per_run == 5000

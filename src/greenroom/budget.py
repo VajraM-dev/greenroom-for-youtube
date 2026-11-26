@@ -29,8 +29,9 @@ class Ledger:
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(str(path) + ".lock")
-        self.per_run = int(budget["per_run_units"])
-        self.daily_cap = int(budget["daily_cap_units"])
+        # Clamped: settings can be edited, but never past Google's free 10,000 units/day.
+        self.daily_cap = min(int(budget["daily_cap_units"]), 10000)
+        self.per_run = min(int(budget["per_run_units"]), self.daily_cap)
         self.max_searches = int(budget["max_searches"])
         self._today = today
 

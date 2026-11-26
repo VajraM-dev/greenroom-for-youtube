@@ -69,3 +69,29 @@ def test_git_commit_skips_repo_hooks(tmp_path, git_env):
     hook.chmod(0o755)
     assert file_stage(ws, d, "packaging", "body", [], "first", 0)["git_warning"] is None
     assert not (ws / "hook-ran").exists()
+
+
+def test_now_stamp_has_seconds_and_old_stamps_still_compare(tmp_path, git_env, monkeypatch):
+    import re
+
+    from greenroom import versioning
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", versioning.now_stamp())
+    ws, item = ws_with_item(tmp_path)
+    stamps = iter([s for s in ("2026-01-01T10:05", "2026-01-01T10:05:00", "2026-01-01T10:05:30") for _ in "ab"])  # created + HISTORY
+    monkeypatch.setattr(versioning, "now_stamp", lambda: next(stamps))
+    file_stage(ws, item, "source", "s", [], "r")  # old minute-only stamp
+    file_stage(ws, item, "demand", "d", [], "r")  # same instant, new format: not stale
+    assert versioning.stale_stages(item) == []
+    file_stage(ws, item, "source", "s2", [], "r")
+    assert versioning.stale_stages(item) == ["demand"]
+
+
+def test_stale_stages_skips_off_stages(tmp_path, git_env, monkeypatch):
+    from greenroom import versioning
+    ws, item = ws_with_item(tmp_path)
+    stamps = iter(f"2026-01-0{i}T00:00:00" for i in range(1, 10))
+    monkeypatch.setattr(versioning, "now_stamp", lambda: next(stamps))
+    file_stage(ws, item, "packaging", "p", [], "r")
+    file_stage(ws, item, "source", "s", [], "r")
+    assert versioning.stale_stages(item, {"stages": STAGES}) == ["packaging"]
+    assert versioning.stale_stages(item, {"stages": {**STAGES, "packaging": "off"}}) == []

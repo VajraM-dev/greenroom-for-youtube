@@ -328,3 +328,52 @@ def test_settings_preset(ws, capsys):
     assert run(capsys, "settings", "set", "--item", item, "--preset", "quick", "--key", "k", "--value", "v")[0] == 2
     assert run(capsys, "settings", "set", "--item", item, "--key", "k", "--value", "v")[0] == 2  # no --reason
     assert run(capsys, "settings", "set", "--item", item, "--preset", "huge")[0] == 2
+
+
+def test_channel_set_rejects_lookup_keys_and_bad_values(ws, capsys):
+    run(capsys, "workspace", "init")
+    add_pramod(capsys)
+    for key in ("channel_id", "handle"):
+        assert run(capsys, "channel", "set", "--name", "pramod", "--key", key, "--value", "x")[0] == 2
+    for value in ("nan", "inf", "-Infinity"):
+        assert run(capsys, "channel", "set", "--name", "pramod", "--key", "api_budget.max_searches",
+                   "--value", value)[0] == 2
+    for key in ("Stages.cta", "stages..cta", "stages.cta2", "../x"):
+        assert run(capsys, "channel", "set", "--name", "pramod", "--key", key, "--value", "v")[0] == 2
+    assert run(capsys, "channel", "set", "--name", "pramod", "--key", "language.sub", "--value", "v")[0] == 2
+    assert "UCtest" in (ws / "profiles" / "pramod.yaml").read_text(encoding="utf-8")
+
+
+def test_suggest_continue_exported_and_review_timing(ws, capsys):
+    run(capsys, "workspace", "init")
+    add_pramod(capsys)
+    item = run(capsys, "video", "new", "--channel", "pramod", "--input", "Topic")[1]["item"]
+    for stage in ("demand", "formats", "script"):
+        run(capsys, "settings", "set", "--item", item, "--key", f"stages.{stage}", "--value", "off", "--reason", "t")
+    file_draft(ws, capsys, item, "packaging")
+    run(capsys, "export", "--item", item)
+    run(capsys, "settings", "set", "--item", item, "--key", "stages.cta", "--value", "light", "--reason", "t")
+    assert run(capsys, "status")[1]["suggested"]["action"] == "continue"  # exported, but a stage is waiting
+    run(capsys, "settings", "set", "--item", item, "--key", "stages.cta", "--value", "off", "--reason", "t")
+    run(capsys, "settings", "set", "--item", item, "--key", "youtube_url", "--value", "https://youtu.be/x",
+        "--reason", "published")
+    assert run(capsys, "status")[1]["suggested"] == {
+        "action": "new_video", "folder": None,
+        "reason": '"Topic" is published; check back in about a week to review it.'}
+    history = ws / item / "HISTORY.md"
+    text = history.read_text(encoding="utf-8")
+    old = __import__("pendulum").now().subtract(days=7).format("YYYY-MM-DDTHH:mm")  # minute-only, old format
+    lines = ["- " + old + l[l.index(" · "):] if " · settings youtube_url:" in l else l for l in text.splitlines()]
+    history.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert run(capsys, "status")[1]["suggested"]["action"] == "review"
+
+
+def test_presets_respect_channel_profile(ws, capsys):
+    run(capsys, "workspace", "init")
+    run(capsys, "channel", "add", "--name", "song", "--handle", "@s", "--type", "music", "--niche", "m", "--no-lookup")
+    run(capsys, "channel", "set", "--name", "song", "--key", "api_budget.per_run_units", "--value", "800")
+    item = run(capsys, "video", "new", "--channel", "song", "--input", "Topic")[1]["item"]
+    for preset in ("quick", "small", "full"):
+        _, out = run(capsys, "settings", "set", "--item", item, "--preset", preset)
+        assert out["settings"]["stages"]["demand"] == "off" and out["settings"]["stages"]["formats"] == "off"
+    assert out["settings"]["api_budget"]["per_run_units"] == 800  # the channel's budget, not small's 300

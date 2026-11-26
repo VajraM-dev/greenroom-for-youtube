@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -21,7 +22,8 @@ from .guard import hook_output
 from .outliers import channel_outliers, keyword_research, playlist_report, ratio
 from .source import SourceError, read_input
 from .versioning import (STAGE_PREFIX, export_stale, file_stage, git_commit, iter_items, latest, next_stage,
-                         now_stamp, record, split_front_matter, stale_stages, status_of, write_index)
+                         norm_stamp, now_stamp, record, split_front_matter, stale_stages, status_of,
+                         write_index)
 from .workspace import (UserError, create_item, dump_yaml, effective_settings, load_profile, load_yaml,
                         profile_path)
 from .youtube import ApiError, YouTube
@@ -95,14 +97,20 @@ def youtube_for(ws: Path, run: str, s: dict) -> YouTube:
 
 def set_dotted(data: dict, dotted: str, value: str) -> tuple:
     """Set data[a][b]... from a dotted key; returns (old, new)."""
+    if not re.fullmatch(r"[a-z_]+(\.[a-z_]+)*", dotted):
+        raise UserError(f"setting names use lowercase letters and '_', dot-separated: {dotted}")
     node, keys = data, dotted.split(".")
     for key in keys[:-1]:
         node = node.setdefault(key, {})
+        if not isinstance(node, dict):
+            raise UserError(f"{key} is a single value, not a group of settings: {dotted}")
     # Not YAML: `no`/`on`/dates would turn into bools/dates. Numbers stay numbers; `off` stays the string "off".
     old, new = node.get(keys[-1]), value
     for cast in (int, float):
         try:
             new = cast(value)
+            if not math.isfinite(new):
+                raise UserError(f"not a usable number: {value}")
             break
         except ValueError:
             pass
@@ -150,6 +158,15 @@ def item_updated(item: Path) -> str:
     return stamp or item.name[:10]  # folder names start with the creation date
 
 
+def published_at(item: Path) -> str | None:
+    """Stamp of the newest HISTORY entry that recorded the YouTube link."""
+    history = item / "HISTORY.md"
+    for line in history.read_text(encoding="utf-8").splitlines() if history.exists() else []:
+        if line.startswith("- ") and (" · published at " in line or " · settings youtube_url: " in line):
+            return line[2:].split(" · ")[0]
+    return None
+
+
 def item_next(ws: Path, item: Path, s: dict) -> str | None:
     if s.get("kind") == "plan":
         return None if latest(item, "plan") else "plan"
@@ -168,13 +185,22 @@ def suggest(ws: Path, items: list[dict], stale_export: set[str]) -> dict:
         return {"action": "init", "folder": None, "reason": "This folder is not set up yet."}
     if not profile_names(ws):
         return {"action": "add_channel", "folder": None, "reason": "Add a channel before making videos."}
-    return (pick("continue", lambda it: it["status"] == "draft" and it["next_stage"],
-                 "'{title}' is waiting on the {next_stage} stage.")
+    def review_due(it):
+        stamp = it.get("published_at")
+        return bool(stamp) and pendulum.parse(norm_stamp(stamp), tz=pendulum.local_timezone()).diff(
+            pendulum.now()).in_days() >= 6
+
+    waiting = pick("new_video", lambda it: it["status"] == "published",
+                   '"{title}" is published; check back in about a week to review it.')
+    return (pick("continue", lambda it: it["kind"] == "video" and it["next_stage"]
+                 and it["status"] in ("draft", "exported"), "'{title}' is waiting on the {next_stage} stage.")
             or pick("export", lambda it: it["kind"] == "video" and not it["next_stage"] and (
                 it["status"] == "draft" or (it["status"] == "exported" and it["folder"] in stale_export)),
                     "'{title}' has every stage done and needs a fresh export.")
             or pick("publish", lambda it: it["status"] == "exported", "'{title}' is exported and ready to publish.")
-            or pick("review", lambda it: it["status"] == "published", "'{title}' is published and not reviewed yet.")
+            or pick("review", lambda it: it["status"] == "published" and review_due(it),
+                    "'{title}' is published and not reviewed yet.")
+            or (waiting and {**waiting, "folder": None})
             or {"action": "new_video", "folder": None, "reason": "Nothing is in progress."})
 
 
@@ -186,9 +212,9 @@ def cmd_status(ws, a):
             stale_export.add(folder)
         items.append({"folder": folder, "title": s.get("title", ""), "channel": item.parent.name,
                       "kind": s.get("kind", "video"), "status": status_of(item, s),
-                      "next_stage": item_next(ws, item, s), "stale": stale_stages(item),
-                      "updated": item_updated(item)})
-    items.sort(key=lambda it: it["updated"], reverse=True)
+                      "next_stage": item_next(ws, item, s), "stale": stale_stages(item, effective_settings(ws, item)),
+                      "updated": item_updated(item), "published_at": published_at(item)})
+    items.sort(key=lambda it: norm_stamp(it["updated"]), reverse=True)
     return {"initialised": (ws / "profiles" / "_defaults.yaml").exists(), "api_key_set": key_set(),
             "profiles": profile_names(ws), "items": items, "suggested": suggest(ws, items, stale_export)}
 
@@ -249,6 +275,8 @@ def cmd_channel_add(ws, a):
 
 def cmd_channel_set(ws, a):
     load_profile(ws, check_name(a.name, "--name"))
+    if a.key in ("channel_id", "handle"):
+        raise UserError(f"{a.key} is set by the channel lookup; add the channel again to change it")
     path = profile_path(ws, a.name)
     prof = load_yaml(path)
     _, new = set_dotted(prof, a.key, a.value)
@@ -287,7 +315,7 @@ def cmd_video_new(ws, a):
 def cmd_video_next(ws, a):
     d = item_dir(ws, a.item)
     s = effective_settings(ws, d)
-    return {"item": d.relative_to(ws).as_posix(), "next": next_stage(d, s), "stale": stale_stages(d), "settings": s}
+    return {"item": d.relative_to(ws).as_posix(), "next": next_stage(d, s), "stale": stale_stages(d, s), "settings": s}
 
 
 def cmd_stage_file(ws, a):
@@ -308,10 +336,15 @@ def cmd_settings_set(ws, a):
     if a.preset:
         if a.key is not None or a.value is not None:
             raise UserError("--preset cannot be combined with --key/--value")
+        prof = load_yaml(profile_path(ws, s.get("channel", "")))
         for key, value in PRESETS[a.preset].items():
-            set_dotted(s, key, value)
-        if a.preset == "full":
-            s.pop("api_budget", None)
+            if not (key.startswith("stages.") and prof.get("stages", {}).get(key[7:]) == "off"):  # channel keeps it off
+                set_dotted(s, key, value)
+        if a.preset == "full":  # undo a `small` preset: back to the channel's budget, else the defaults
+            if "api_budget" in prof:
+                s["api_budget"] = prof["api_budget"]
+            else:
+                s.pop("api_budget", None)
         dump_yaml(path, s)
         warning = record(ws, d, f"preset {a.preset}" + (f" · {a.reason}" if a.reason else ""), [path],
                          f"{d.parent.name}/{d.name}: preset {a.preset}")
@@ -330,7 +363,7 @@ def cmd_settings_set(ws, a):
 
 def cmd_export(ws, a):
     d = item_dir(ws, a.item)
-    return {**export_item(ws, d), "stale": stale_stages(d)}
+    return {**export_item(ws, d), "stale": stale_stages(d, effective_settings(ws, d))}
 
 
 def cmd_plan_new(ws, a):

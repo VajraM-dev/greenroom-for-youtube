@@ -1,0 +1,389 @@
+"""ytstudio CLI. Every command prints one JSON object.
+Exit codes: 0 ok, 2 user/input error, 3 API budget exceeded, 4 API error."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pendulum
+import yaml
+
+from . import TEMPLATES
+from .budget import BudgetExceeded, Ledger
+from .cache import Cache
+from .export import export_item
+from .outliers import channel_outliers, keyword_research, playlist_report
+from .source import SourceError, read_input
+from .versioning import (STAGE_PREFIX, file_stage, git_commit, latest, next_stage, now_stamp, record,
+                         split_front_matter, write_index)
+from .workspace import (UserError, create_item, dump_yaml, effective_settings, load_profile, load_yaml,
+                        profile_path)
+from .youtube import ApiError, YouTube
+
+PROFILE_KEYS = ("channel_id", "handle", "type", "language", "script_style", "region", "niche",
+                "stages", "blog_edit", "api_budget")
+
+
+# ---------- helpers ----------
+
+def item_dir(ws: Path, value: str) -> Path:
+    path = Path(value)
+    d = path if path.is_absolute() else ws / path
+    if not (d / "settings.yaml").exists():
+        raise UserError(f"not a video/plan folder: {value}")
+    return d
+
+
+def video_id(url: str) -> str:
+    m = re.search(r"(?:youtu\.be/|[?&]v=|/shorts/|/live/)([A-Za-z0-9_-]{11})", url)
+    if not m:
+        raise UserError(f"cannot find a video id in {url}")
+    return m.group(1)
+
+
+def extract_episode(body: str, n: int) -> str:
+    m = re.search(rf"^### Episode {n}\b.*$", body, re.M)
+    if not m:
+        raise UserError(f"Episode {n} not found (plan headings must be '### Episode N: Title')")
+    rest = body[m.end():]
+    stop = re.search(r"^#{2,3} ", rest, re.M)
+    return (m.group(0)[4:] + "\n" + (rest[:stop.start()] if stop else rest)).strip() + "\n"
+
+
+def settings_for(ws: Path, item: Path | None) -> dict:
+    s = effective_settings(ws, item) if item else load_yaml(ws / "profiles" / "_defaults.yaml")
+    if "api_budget" not in s or "cache_ttl_days" not in s:
+        raise UserError("profiles/_defaults.yaml is missing; run `ytstudio workspace init`")
+    return s
+
+
+def ledger_for(ws: Path, item: Path | None) -> Ledger:
+    return Ledger(ws / ".cache" / "quota.json", settings_for(ws, item)["api_budget"])
+
+
+def youtube_for(ws: Path, run: str, item: Path | None) -> tuple[YouTube, Ledger]:
+    ledger = ledger_for(ws, item)
+    cache = Cache(ws / ".cache" / "api", settings_for(ws, item)["cache_ttl_days"])
+    return YouTube(ledger, cache, run), ledger
+
+
+def with_usage(yt: YouTube, ledger: Ledger, run: str, data) -> dict:
+    return {"data": data, "usage": {**ledger.status(run), "units_this_call": yt.units, "cache_hits": yt.cache_hits}}
+
+
+# ---------- commands ----------
+
+def cmd_doctor(ws, a):
+    return {
+        "workspace": str(ws),
+        "initialised": (ws / "profiles" / "_defaults.yaml").exists(),
+        "git": shutil.which("git") is not None,
+        "youtube_api_key_set": bool(os.environ.get("YOUTUBE_API_KEY")),  # never print the value
+        "profiles": sorted(p.stem for p in (ws / "profiles").glob("*.yaml") if not p.stem.startswith("_")),
+    }
+
+
+def cmd_workspace_init(ws, a):
+    created = []
+    for sub in ("profiles", "videos", "plans"):
+        (ws / sub).mkdir(exist_ok=True)
+    defaults = ws / "profiles" / "_defaults.yaml"
+    if not defaults.exists():
+        shutil.copy(TEMPLATES / "_defaults.yaml", defaults)
+        created.append("profiles/_defaults.yaml")
+    gitignore = ws / ".gitignore"
+    have = set(gitignore.read_text(encoding="utf-8").splitlines()) if gitignore.exists() else set()
+    missing = [l for l in (TEMPLATES / "gitignore").read_text(encoding="utf-8").splitlines() if l and l not in have]
+    if missing:
+        with gitignore.open("a", encoding="utf-8") as f:
+            f.write(("\n" if have else "") + "\n".join(missing) + "\n")
+        created.append(".gitignore")
+    if not (ws / ".git").exists():
+        subprocess.run(["git", "init", "-q", str(ws)], check=True)
+        created.append(".git")
+    index = write_index(ws)
+    return {"workspace": str(ws), "created": created,
+            "git_warning": git_commit(ws, [defaults, gitignore, index], "workspace: init")}
+
+
+def cmd_channel_add(ws, a):
+    if not re.fullmatch(r"[a-z0-9-]+", a.name):
+        raise UserError("--name must use lowercase letters, digits and hyphens")
+    path = profile_path(ws, a.name)
+    if path.exists() and not a.force:
+        raise UserError(f"profile exists: {path} (use --force to replace)")
+    prof = load_yaml(TEMPLATES / f"profile-{a.type}.yaml")
+    prof.update({"handle": a.handle, "language": a.language, "script_style": a.script_style, "niche": a.niche})
+    if a.region:
+        prof["region"] = a.region
+    if a.no_lookup:
+        prof["channel_id"] = a.channel_id
+    else:
+        yt, _ = youtube_for(ws, "channel-add", None)
+        ch = yt.channel(handle=a.handle)
+        prof["channel_id"], prof["channel_title"] = ch["channel_id"], ch["title"]
+    dump_yaml(path, prof)
+    learnings = ws / "profiles" / f"{a.name}-learnings.md"
+    if not learnings.exists():
+        learnings.write_text(f"# Learnings: {a.name}\n\nPost-publish findings, newest first. Research stages read this file.\n\n",
+                             encoding="utf-8")
+    return {"profile": path.relative_to(ws).as_posix(), **prof,
+            "git_warning": git_commit(ws, [path, learnings], f"profiles: add {a.name}")}
+
+
+def cmd_video_new(ws, a):
+    prof = load_profile(ws, a.channel)
+    settings = {k: prof[k] for k in PROFILE_KEYS if k in prof}
+    settings["channel"] = a.channel
+    if a.from_plan:
+        plan_ref, _, ep = a.from_plan.partition("#ep")
+        plan = item_dir(ws, plan_ref)
+        plan_file = latest(plan, "plan")
+        if not plan_file or not ep.isdigit():
+            raise UserError("--from-plan needs <plan-folder>#ep<N> and a filed plan version")
+        _, body = split_front_matter(plan_file.read_text(encoding="utf-8"))
+        section = extract_episode(body, int(ep))
+        src = {"title": section.splitlines()[0].split(":", 1)[-1].strip(), "markdown": section,
+               "origin": f"{plan_file.relative_to(ws).as_posix()}#ep{ep}"}
+    elif a.input:
+        src = read_input(a.input)
+    else:
+        raise UserError("pass --input <url|file|text> or --from-plan <plan-folder>#ep<N>")
+    settings["input"] = src["origin"]
+    title = a.title or src["title"]
+    d = create_item(ws, "video", a.channel, title, settings)
+    filed = file_stage(ws, d, "source", f"> Source: {src['origin']}\n\n{src['markdown']}", [], "ingest", 0,
+                       extra_paths=(d / "settings.yaml",))
+    return {"item": d.relative_to(ws).as_posix(), "title": title, "source": filed,
+            "next": next_stage(d, effective_settings(ws, d))}
+
+
+def cmd_video_next(ws, a):
+    d = item_dir(ws, a.item)
+    s = effective_settings(ws, d)
+    return {"item": d.relative_to(ws).as_posix(), "next": next_stage(d, s), "settings": s}
+
+
+def cmd_stage_file(ws, a):
+    d = item_dir(ws, a.item)
+    draft = Path(a.draft)
+    if not draft.is_file():
+        raise UserError(f"draft not found: {a.draft}")
+    return file_stage(ws, d, a.stage, draft.read_text(encoding="utf-8"), a.based_on, a.reason, a.api_units)
+
+
+def cmd_settings_set(ws, a):
+    d = item_dir(ws, a.item)
+    path = d / "settings.yaml"
+    s = load_yaml(path)
+    node, keys = s, a.key.split(".")
+    for key in keys[:-1]:
+        node = node.setdefault(key, {})
+    old, new = node.get(keys[-1]), yaml.safe_load(a.value)
+    if new is False:
+        new = "off"  # bare `off` parses as False in YAML 1.1
+    node[keys[-1]] = new
+    dump_yaml(path, s)
+    warning = record(ws, d, f"settings {a.key}: {old} -> {new} · {a.reason}", [path],
+                     f"{d.parent.name}/{d.name}: set {a.key}")
+    return {"key": a.key, "old": old, "new": new, "git_warning": warning}
+
+
+def cmd_export(ws, a):
+    return export_item(ws, item_dir(ws, a.item))
+
+
+def cmd_plan_new(ws, a):
+    prof = load_profile(ws, a.channel)
+    settings = {k: prof[k] for k in PROFILE_KEYS if k in prof}
+    settings.update({"channel": a.channel, "idea": a.idea})
+    d = create_item(ws, "plan", a.channel, a.idea, settings)
+    warning = record(ws, d, "plan created", [d / "settings.yaml"], f"{a.channel}/{d.name}: plan created")
+    return {"item": d.relative_to(ws).as_posix(), "git_warning": warning}
+
+
+def cmd_index(ws, a):
+    return {"index": write_index(ws).relative_to(ws).as_posix()}
+
+
+def cmd_review(ws, a):
+    d = item_dir(ws, a.item)
+    s = effective_settings(ws, d)
+    run = f"review:{d.name}"
+    yt, ledger = youtube_for(ws, run, d)
+    stats = yt.videos([video_id(a.url)])
+    if not stats:
+        raise UserError(f"video not found or private: {a.url}")
+    v = stats[0]
+    base = channel_outliers(yt, s["channel_id"])["baseline_median_views"] if s.get("channel_id") else 0
+    if s.get("youtube_url") != a.url:
+        raw = load_yaml(d / "settings.yaml")
+        raw["youtube_url"] = a.url
+        dump_yaml(d / "settings.yaml", raw)
+        record(ws, d, f"published at {a.url}", [d / "settings.yaml"], f"{d.parent.name}/{d.name}: published")
+    days = pendulum.parse(v["published_at"]).diff(pendulum.now()).in_days() if v.get("published_at") else None
+    return with_usage(yt, ledger, run, {
+        "video": v, "days_since_publish": days, "channel_baseline_median_views": base,
+        "outlier_ratio": round(v["views"] / base, 2) if base else None,
+        "like_rate": round(v["likes"] / v["views"], 4) if v["views"] else None,
+        "comment_rate": round(v["comments"] / v["views"], 4) if v["views"] else None,
+    })
+
+
+def cmd_learnings_add(ws, a):
+    path = ws / "profiles" / f"{a.channel}-learnings.md"
+    if not path.exists():
+        raise UserError(f"no learnings file for {a.channel}; run `ytstudio channel add` first")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines.insert(min(4, len(lines)), f"- {now_stamp()[:10]} · {a.item} · {a.text}")  # newest first, under the intro
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"learnings": path.relative_to(ws).as_posix(),
+            "git_warning": git_commit(ws, [path], f"profiles: learning for {a.channel}")}
+
+
+def cmd_api(ws, a):
+    d = item_dir(ws, a.item) if a.item else None
+    if a.api_cmd == "usage":
+        return {"data": None, "usage": ledger_for(ws, d).status(a.run)}
+    yt, ledger = youtube_for(ws, a.run, d)
+    s = effective_settings(ws, d) if d else {}
+    language = getattr(a, "language", None) or s.get("language")
+    region = getattr(a, "region", None) or s.get("region")
+    if a.api_cmd == "keyword":
+        max_channels = a.max_channels or settings_for(ws, d)["api_budget"].get("max_channels_per_keyword", 5)
+        data = keyword_research(yt, a.q, language=language, region=region, max_channels=max_channels)
+    elif a.api_cmd == "search":
+        data = yt.search(a.q, language=language, region=region)
+    elif a.api_cmd == "videos":
+        data = yt.videos(a.ids)
+    elif a.api_cmd == "channel":
+        data = yt.channel(channel_id=a.id, handle=a.handle)
+    elif a.api_cmd == "channel-outliers":
+        data = channel_outliers(yt, a.id)
+    else:  # playlist
+        data = playlist_report(yt, a.id)
+    return with_usage(yt, ledger, a.run, data)
+
+
+# ---------- parser ----------
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="ytstudio")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("doctor").set_defaults(func=cmd_doctor)
+    sub.add_parser("index").set_defaults(func=cmd_index)
+
+    w = sub.add_parser("workspace").add_subparsers(dest="sub", required=True)
+    w.add_parser("init").set_defaults(func=cmd_workspace_init)
+
+    c = sub.add_parser("channel").add_subparsers(dest="sub", required=True)
+    s = c.add_parser("add")
+    s.add_argument("--name", required=True)
+    s.add_argument("--handle", required=True)
+    s.add_argument("--type", required=True, choices=["educational", "blog", "music"])
+    s.add_argument("--language", default="en")
+    s.add_argument("--script-style", default="latin")
+    s.add_argument("--niche", required=True)
+    s.add_argument("--region")
+    s.add_argument("--channel-id")
+    s.add_argument("--no-lookup", action="store_true")
+    s.add_argument("--force", action="store_true")
+    s.set_defaults(func=cmd_channel_add)
+
+    v = sub.add_parser("video").add_subparsers(dest="sub", required=True)
+    s = v.add_parser("new")
+    s.add_argument("--channel", required=True)
+    s.add_argument("--input")
+    s.add_argument("--title")
+    s.add_argument("--from-plan")
+    s.set_defaults(func=cmd_video_new)
+    s = v.add_parser("next")
+    s.add_argument("--item", required=True)
+    s.set_defaults(func=cmd_video_next)
+
+    st = sub.add_parser("stage").add_subparsers(dest="sub", required=True)
+    s = st.add_parser("file")
+    s.add_argument("--item", required=True)
+    s.add_argument("--stage", required=True, choices=sorted(STAGE_PREFIX))
+    s.add_argument("--draft", required=True)
+    s.add_argument("--reason", required=True)
+    s.add_argument("--based-on", nargs="*", default=[])
+    s.add_argument("--api-units", type=int, default=0)
+    s.set_defaults(func=cmd_stage_file)
+
+    se = sub.add_parser("settings").add_subparsers(dest="sub", required=True)
+    s = se.add_parser("set")
+    s.add_argument("--item", required=True)
+    s.add_argument("--key", required=True)
+    s.add_argument("--value", required=True)
+    s.add_argument("--reason", required=True)
+    s.set_defaults(func=cmd_settings_set)
+
+    s = sub.add_parser("export")
+    s.add_argument("--item", required=True)
+    s.set_defaults(func=cmd_export)
+
+    pl = sub.add_parser("plan").add_subparsers(dest="sub", required=True)
+    s = pl.add_parser("new")
+    s.add_argument("--channel", required=True)
+    s.add_argument("--idea", required=True)
+    s.set_defaults(func=cmd_plan_new)
+
+    s = sub.add_parser("review")
+    s.add_argument("--item", required=True)
+    s.add_argument("--url", required=True)
+    s.set_defaults(func=cmd_review)
+
+    lr = sub.add_parser("learnings").add_subparsers(dest="sub", required=True)
+    s = lr.add_parser("add")
+    s.add_argument("--channel", required=True)
+    s.add_argument("--item", required=True)
+    s.add_argument("--text", required=True)
+    s.set_defaults(func=cmd_learnings_add)
+
+    api = sub.add_parser("api").add_subparsers(dest="api_cmd", required=True)
+    for name in ("usage", "search", "keyword", "videos", "channel", "channel-outliers", "playlist"):
+        s = api.add_parser(name)
+        s.add_argument("--run", required=True)
+        s.add_argument("--item")
+        s.set_defaults(func=cmd_api)
+        if name in ("search", "keyword"):
+            s.add_argument("--q", required=True)
+            s.add_argument("--language")
+            s.add_argument("--region")
+        if name == "keyword":
+            s.add_argument("--max-channels", type=int)
+        if name == "videos":
+            s.add_argument("--ids", nargs="+", required=True)
+        if name in ("channel", "channel-outliers", "playlist"):
+            s.add_argument("--id")
+        if name == "channel":
+            s.add_argument("--handle")
+    return p
+
+
+def emit(obj, code: int) -> int:
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+    return code
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")  # Devanagari on Windows consoles
+    args = build_parser().parse_args(argv)
+    ws = Path.cwd()
+    try:
+        return emit(args.func(ws, args), 0)
+    except (UserError, SourceError) as exc:
+        return emit({"error": "UserError", "message": str(exc)}, 2)
+    except BudgetExceeded as exc:
+        return emit(exc.detail, 3)
+    except ApiError as exc:
+        return emit(exc.detail, 4)

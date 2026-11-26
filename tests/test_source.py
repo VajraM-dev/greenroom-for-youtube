@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from ytstudio import source
-from ytstudio.source import SourceError, read_input
+from greenroom import source
+from greenroom.source import SourceError, read_input
 
 
 @pytest.fixture(autouse=True)

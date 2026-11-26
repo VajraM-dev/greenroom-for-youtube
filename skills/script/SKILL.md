@@ -1,6 +1,6 @@
 ---
 name: script
-description: yt-studio stage rules for the hook and teleprompter script - promise/proof/plan opening, viewer satisfaction, and minimal, explained edits to an existing blog. Read by the yt-studio scripter agent.
+description: greenroom stage rules for the hook and teleprompter script - promise/proof/plan opening, viewer satisfaction, and minimal, explained edits to an existing blog. Read by the greenroom scripter agent.
 ---
 # Script stage (hook + teleprompter)
 

@@ -1,10 +1,10 @@
 import httpx
 import pytest
 
-from ytstudio.budget import BudgetExceeded, Ledger
-from ytstudio.cache import Cache
-from ytstudio.workspace import UserError
-from ytstudio.youtube import ApiError, YouTube
+from greenroom.budget import BudgetExceeded, Ledger
+from greenroom.cache import Cache
+from greenroom.workspace import UserError
+from greenroom.youtube import ApiError, YouTube
 
 BUDGET = {"per_run_units": 1000, "daily_cap_units": 5000, "max_searches": 10}
 TTL = {"search": 7, "videos": 3, "channels": 30}

@@ -1,6 +1,8 @@
-# yt-studio
+# Greenroom for YouTube
 
 A Claude Code plugin that turns a blog post, topic or tracklist into a researched, versioned YouTube publish package — titles, thumbnail briefs, a promise/proof/plan hook, a teleprompter script with explained edits, description, tags and a pre-publish checklist — and helps plan courses and series.
+
+Not affiliated with, endorsed by, or sponsored by YouTube or Google.
 
 Built on the framework in Jake Trinder's talk **"How I build $100k/month YouTube channels"** — https://youtu.be/Ar2DXQorEm4. All credit for the ideas goes to him; the wording and tooling here are ours.
 
@@ -26,9 +28,9 @@ Each video is a folder `videos/<channel>/<date>_<slug>/` with versioned stage fi
 ## Install (per project folder)
 ```
 mkdir my-channel && cd my-channel && claude
-/plugin marketplace add <owner>/yt-studio
-/plugin install yt-studio@yt-studio        # choose project scope
-/yt-studio:init
+/plugin marketplace add VajraM-dev/greenroom-for-youtube
+/plugin install greenroom@greenroom        # choose project scope
+/greenroom:init
 ```
 
 ### API key
@@ -38,14 +40,14 @@ Google Cloud Console → new project → enable **YouTube Data API v3** → Cred
 
 ## Use
 ```
-/yt-studio:video new <channel> <blog-url | file.md | "topic or tracklist">
-/yt-studio:video run
-/yt-studio:video rerun packaging "titles too abstract"
-/yt-studio:video export
-/yt-studio:video published <folder> <youtube-url>
-/yt-studio:video review <folder> <youtube-url>
-/yt-studio:video status
-/yt-studio:plan <channel> "AI PM course" --ref <playlist-url>
+/greenroom:video new <channel> <blog-url | file.md | "topic or tracklist">
+/greenroom:video run
+/greenroom:video rerun packaging "titles too abstract"
+/greenroom:video export
+/greenroom:video published <folder> <youtube-url>
+/greenroom:video review <folder> <youtube-url>
+/greenroom:video status
+/greenroom:plan <channel> "AI PM course" --ref <playlist-url>
 ```
 
 ## Settings
@@ -66,7 +68,7 @@ Google Cloud Console → new project → enable **YouTube Data API v3** → Cred
 ```
 uv sync
 uv run pytest -q
-claude --plugin-dir /path/to/yt-studio      # in a test workspace
+claude --plugin-dir /path/to/greenroom      # in a test workspace
 ```
 
 ## License

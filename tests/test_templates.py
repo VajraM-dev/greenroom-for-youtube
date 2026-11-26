@@ -1,6 +1,6 @@
 import yaml
 
-from ytstudio import TEMPLATES
+from greenroom import TEMPLATES
 
 STAGE_KEYS = {"demand", "formats", "packaging", "script", "cta"}
 

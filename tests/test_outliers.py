@@ -1,4 +1,4 @@
-from ytstudio.outliers import baseline, keyword_research, playlist_report, score
+from greenroom.outliers import baseline, keyword_research, playlist_report, score
 
 
 def test_baseline_median_ignores_zero():

@@ -1,6 +1,6 @@
 ---
 name: packaging
-description: yt-studio stage rules for packaging - titles, thumbnail briefs, description and tags that make one promise and win the click against the real competing feed. Read by the yt-studio packager agent.
+description: greenroom stage rules for packaging - titles, thumbnail briefs, description and tags that make one promise and win the click against the real competing feed. Read by the greenroom packager agent.
 ---
 # Packaging stage
 

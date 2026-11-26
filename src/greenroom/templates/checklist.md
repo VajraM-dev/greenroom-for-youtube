@@ -8,4 +8,4 @@
 - [ ] Every visual clarifies, proves or helps follow — no decoration-only movement.
 - [ ] CTA (if any) is the most useful next step, not a random pitch.
 - [ ] Description, chapters and tags pasted; chapter timestamps filled after the final edit.
-- [ ] Video URL recorded: `/yt-studio:video published <folder> <url>`; review scheduled ~7 days after publish.
+- [ ] Video URL recorded: `/greenroom:video published <folder> <url>`; review scheduled ~7 days after publish.

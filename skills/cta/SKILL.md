@@ -1,6 +1,6 @@
 ---
 name: cta
-description: yt-studio stage rules for the call to action - make the next step the most useful thing for the viewer, or leave it out. Read by the yt-studio packager agent.
+description: greenroom stage rules for the call to action - make the next step the most useful thing for the viewer, or leave it out. Read by the greenroom packager agent.
 ---
 # CTA stage
 

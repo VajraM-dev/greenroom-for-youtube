@@ -42,7 +42,7 @@ def _check_public(url: httpx.URL) -> None:
 
 def _get(url: str, transport=None) -> str:
     current = httpx.URL(url)
-    with httpx.Client(follow_redirects=False, timeout=30, headers={"User-Agent": "yt-studio/0.1"}, transport=transport) as client:
+    with httpx.Client(follow_redirects=False, timeout=30, headers={"User-Agent": "greenroom/0.1"}, transport=transport) as client:
         for _ in range(MAX_REDIRECTS + 1):
             _check_public(current)
             with client.stream("GET", current) as resp:

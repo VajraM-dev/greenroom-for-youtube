@@ -1,14 +1,14 @@
 ---
 name: init
-description: Set up a yt-studio workspace in the current folder - create folders, defaults, .gitignore and local git, check the YouTube API key, and add channel profiles. Re-run any time to add channels. Use for /yt-studio:init.
+description: Set up a greenroom workspace in the current folder - create folders, defaults, .gitignore and local git, check the YouTube API key, and add channel profiles. Re-run any time to add channels. Use for /greenroom:init.
 argument-hint: "[add-channel]"
 ---
-# yt-studio: init
+# greenroom: init
 
-CLI: `uv run --project "${CLAUDE_PLUGIN_ROOT}" ytstudio <command>` from the workspace root. Never read or print `.env` or the API key. Single-quote every user-supplied argument (`'<text>'`); escape a `'` inside it as `'\''`.
+CLI: `uv run --project "${CLAUDE_PLUGIN_ROOT}" greenroom <command>` from the workspace root. Never read or print `.env` or the API key. Single-quote every user-supplied argument (`'<text>'`); escape a `'` inside it as `'\''`.
 
-1. `ytstudio workspace init`. Report what was created. The workspace repo is local; do not add a remote.
-2. `ytstudio doctor`. If `youtube_api_key_set` is false, explain once:
+1. `greenroom workspace init`. Report what was created. The workspace repo is local; do not add a remote.
+2. `greenroom doctor`. If `youtube_api_key_set` is false, explain once:
    - Create a key: Google Cloud Console → new project → enable "YouTube Data API v3" → Credentials → API key → restrict it to YouTube Data API v3.
    - Store it as a user environment variable (Windows: `setx YOUTUBE_API_KEY "<key>"`; macOS/Linux: export it in the shell profile), then restart Claude Code.
    - Light-depth stages work without a key.
@@ -18,6 +18,6 @@ CLI: `uv run --project "${CLAUDE_PLUGIN_ROOT}" ytstudio <command>` from the work
    - type: `educational` (topic → outline), `blog` (written post → teleprompter), `music` (mixes/releases)
    - language code (`en`, `mr`, …) and script style (`latin`, `devanagari`, …)
    - niche in one sentence (who it is for, what it is about)
-   Then run `ytstudio channel add --name ... --handle ... --type ... --language ... --script-style ... --niche '...'`. Without a key, add `--no-lookup`.
+   Then run `greenroom channel add --name ... --handle ... --type ... --language ... --script-style ... --niche '...'`. Without a key, add `--no-lookup`.
 4. Show the created profile and say the user may edit `profiles/<name>.yaml` (stage depths, `blog_edit`, `api_budget`).
-5. Finish with: `/yt-studio:video new <channel> <url|file|text>` and `/yt-studio:plan <channel> "<idea>"`.
+5. Finish with: `/greenroom:video new <channel> <url|file|text>` and `/greenroom:plan <channel> "<idea>"`.

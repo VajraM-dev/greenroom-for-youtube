@@ -1,7 +1,7 @@
 import pytest
 
-from ytstudio.budget import BudgetExceeded, Ledger
-from ytstudio.workspace import UserError
+from greenroom.budget import BudgetExceeded, Ledger
+from greenroom.workspace import UserError
 
 B = {"per_run_units": 150, "daily_cap_units": 250, "max_searches": 10}
 

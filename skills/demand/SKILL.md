@@ -1,6 +1,6 @@
 ---
 name: demand
-description: yt-studio stage rules for demand research - checks whether the target viewers already choose a video's subject on YouTube before it is made. Read by the yt-studio researcher agent.
+description: greenroom stage rules for demand research - checks whether the target viewers already choose a video's subject on YouTube before it is made. Read by the greenroom researcher agent.
 ---
 # Demand stage
 

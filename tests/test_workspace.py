@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from ytstudio.workspace import (
+from greenroom.workspace import (
     UserError, create_item, deep_merge, dump_yaml, effective_settings, load_profile, load_yaml, slugify,
 )
 

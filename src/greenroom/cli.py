@@ -1,4 +1,4 @@
-"""ytstudio CLI. Every command prints one JSON object.
+"""greenroom CLI. Every command prints one JSON object.
 Exit codes: 0 ok, 1 unexpected error, 2 user/input error, 3 API budget exceeded, 4 API error."""
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def extract_episode(body: str, n: int) -> str:
 def settings_for(ws: Path, item: Path | None) -> dict:
     s = effective_settings(ws, item) if item else load_yaml(ws / "profiles" / "_defaults.yaml")
     if "api_budget" not in s or "cache_ttl_days" not in s:
-        raise UserError("profiles/_defaults.yaml is missing; run `ytstudio workspace init`")
+        raise UserError("profiles/_defaults.yaml is missing; run `greenroom workspace init`")
     return s
 
 
@@ -111,7 +111,7 @@ def cmd_workspace_init(ws, a):
         try:
             subprocess.run(["git", "init", "-q", str(ws)], check=True, capture_output=True)
         except (OSError, subprocess.CalledProcessError) as exc:
-            raise UserError(f"git init failed ({exc}); install git and rerun `ytstudio workspace init`") from None
+            raise UserError(f"git init failed ({exc}); install git and rerun `greenroom workspace init`") from None
         created.append(".git")
     index = write_index(ws)
     return {"workspace": str(ws), "created": created,
@@ -248,7 +248,7 @@ def cmd_review(ws, a):
 def cmd_learnings_add(ws, a):
     path = ws / "profiles" / f"{check_name(a.channel, '--channel')}-learnings.md"
     if not path.exists():
-        raise UserError(f"no learnings file for {a.channel}; run `ytstudio channel add` first")
+        raise UserError(f"no learnings file for {a.channel}; run `greenroom channel add` first")
     lines = path.read_text(encoding="utf-8").splitlines()
     lines.insert(min(4, len(lines)), f"- {now_stamp()[:10]} · {a.item} · {a.text}")  # newest first, under the intro
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -318,7 +318,7 @@ class JsonArgumentParser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = JsonArgumentParser(prog="ytstudio")
+    p = JsonArgumentParser(prog="greenroom")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("doctor").set_defaults(func=cmd_doctor)

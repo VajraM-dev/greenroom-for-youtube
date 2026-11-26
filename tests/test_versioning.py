@@ -1,7 +1,7 @@
 import subprocess
 
-from ytstudio.versioning import file_stage, latest, next_stage, split_front_matter, versions, write_index
-from ytstudio.workspace import create_item, load_yaml
+from greenroom.versioning import file_stage, latest, next_stage, split_front_matter, versions, write_index
+from greenroom.workspace import create_item, load_yaml
 
 STAGES = {"demand": "light", "formats": "off", "packaging": "full", "script": "light", "cta": "off"}
 

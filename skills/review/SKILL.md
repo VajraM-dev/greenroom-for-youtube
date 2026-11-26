@@ -1,13 +1,13 @@
 ---
 name: review
-description: yt-studio rules for post-publish review - interpret a published video's stats against its channel, find why it worked or failed, and record a learning for future research.
+description: greenroom rules for post-publish review - interpret a published video's stats against its channel, find why it worked or failed, and record a learning for future research.
 ---
 # Review stage
 
 > Adapted from Jake Trinder, "How I build $100k/month YouTube channels" (https://youtu.be/Ar2DXQorEm4). Wording is ours.
 
 ## Inputs
-JSON from `ytstudio review` (views, likes, comments, outlier_ratio, days since publish), the video's stage files, the channel learnings file.
+JSON from `greenroom review` (views, likes, comments, outlier_ratio, days since publish), the video's stage files, the channel learnings file.
 
 ## Rules
 1. Pre-publish research is a hypothesis; the market votes. Compare against the channel median, not other channels.
@@ -24,4 +24,4 @@ JSON from `ytstudio review` (views, likes, comments, outlier_ratio, days since p
 ## Learning (one line, reusable)
 ## Double-down ideas (2–3)
 ~~~
-The one-line learning is also recorded with `ytstudio learnings add`.
+The one-line learning is also recorded with `greenroom learnings add`.

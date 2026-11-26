@@ -2,9 +2,9 @@ import subprocess
 
 import pytest
 
-from ytstudio.export import deliverables, export_item
-from ytstudio.versioning import file_stage
-from ytstudio.workspace import UserError, create_item
+from greenroom.export import deliverables, export_item
+from greenroom.versioning import file_stage
+from greenroom.workspace import UserError, create_item
 
 PACK = "# Packaging\nnotes\n## deliverable: title.txt\nमाझा शीर्षक\n## deliverable: tags.txt\na, b\n"
 SCRIPT = "## deliverable: teleprompter.md\nHello\n## deliverable: tags.txt\nc, d\n"

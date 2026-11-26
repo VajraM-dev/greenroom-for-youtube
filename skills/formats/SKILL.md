@@ -1,6 +1,6 @@
 ---
 name: formats
-description: yt-studio stage rules for format research - finds title, thumbnail and video-structure formats that work for this audience, including where they fail. Read by the yt-studio researcher agent.
+description: greenroom stage rules for format research - finds title, thumbnail and video-structure formats that work for this audience, including where they fail. Read by the greenroom researcher agent.
 ---
 # Formats stage
 

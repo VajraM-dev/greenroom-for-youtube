@@ -1,4 +1,4 @@
-from ytstudio import TEMPLATES
+from greenroom import TEMPLATES
 
 
 def test_package_imports():

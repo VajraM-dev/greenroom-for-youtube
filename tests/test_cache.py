@@ -1,4 +1,4 @@
-from ytstudio.cache import Cache
+from greenroom.cache import Cache
 
 
 def make(tmp_path):
@@ -35,6 +35,6 @@ def test_locked_target_skips_write(tmp_path, monkeypatch):
     def locked(src, dst):
         raise PermissionError("in use")
 
-    monkeypatch.setattr("ytstudio.cache.os.replace", locked)
+    monkeypatch.setattr("greenroom.cache.os.replace", locked)
     make(tmp_path).put("search", {"q": "a"}, {"ok": True})  # must not raise
     assert not list(tmp_path.rglob("*.tmp"))

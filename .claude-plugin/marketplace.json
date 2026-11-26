@@ -1,9 +1,9 @@
 {
-  "name": "yt-studio",
+  "name": "greenroom",
   "owner": { "name": "Prathamesh Kulkarni" },
   "plugins": [
     {
-      "name": "yt-studio",
+      "name": "greenroom",
       "source": "./",
       "description": "Research-driven YouTube packaging and planning."
     }

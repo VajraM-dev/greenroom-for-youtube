@@ -1,6 +1,6 @@
 [project]
 name = "greenroom"
-version = "0.1.0"
+version = "0.2.0"
 description = "CLI behind the greenroom Claude Code plugin"
 requires-python = ">=3.11"
 license = "MIT"

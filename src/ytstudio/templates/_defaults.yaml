@@ -1,0 +1,10 @@
+# Global defaults for this workspace. A video's settings.yaml can override any key.
+api_budget:
+  per_run_units: 1500       # one research stage run
+  daily_cap_units: 5000     # of Google's free 10,000/day
+  max_searches: 10          # search.list costs 100 units each
+  max_channels_per_keyword: 5
+cache_ttl_days:
+  search: 7
+  videos: 3
+  channels: 30

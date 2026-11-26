@@ -1,0 +1,8 @@
+type: music
+blog_edit: package-only
+stages:
+  demand: "off"
+  formats: "off"
+  packaging: light
+  script: "off"
+  cta: "off"

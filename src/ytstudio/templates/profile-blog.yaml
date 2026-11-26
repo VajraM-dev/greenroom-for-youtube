@@ -1,0 +1,8 @@
+type: blog
+blog_edit: suggest
+stages:
+  demand: light
+  formats: light
+  packaging: full
+  script: light
+  cta: "off"

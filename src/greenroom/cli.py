@@ -20,8 +20,8 @@ from .export import export_item
 from .guard import hook_output
 from .outliers import channel_outliers, keyword_research, playlist_report, ratio
 from .source import SourceError, read_input
-from .versioning import (STAGE_PREFIX, file_stage, git_commit, latest, next_stage, now_stamp, record,
-                         split_front_matter, write_index)
+from .versioning import (STAGE_PREFIX, export_stale, file_stage, git_commit, iter_items, latest, next_stage,
+                         now_stamp, record, split_front_matter, stale_stages, status_of, write_index)
 from .workspace import (UserError, create_item, dump_yaml, effective_settings, load_profile, load_yaml,
                         profile_path)
 from .youtube import ApiError, YouTube
@@ -93,6 +93,39 @@ def youtube_for(ws: Path, run: str, s: dict) -> YouTube:
     return YouTube(ledger_for(ws, s), Cache(ws / ".cache" / "api", s["cache_ttl_days"]), run)
 
 
+def set_dotted(data: dict, dotted: str, value: str) -> tuple:
+    """Set data[a][b]... from a dotted key; returns (old, new)."""
+    node, keys = data, dotted.split(".")
+    for key in keys[:-1]:
+        node = node.setdefault(key, {})
+    # Not YAML: `no`/`on`/dates would turn into bools/dates. Numbers stay numbers; `off` stays the string "off".
+    old, new = node.get(keys[-1]), value
+    for cast in (int, float):
+        try:
+            new = cast(value)
+            break
+        except ValueError:
+            pass
+    node[keys[-1]] = new
+    return old, new
+
+
+def profile_names(ws: Path) -> list[str]:
+    return sorted(p.stem for p in (ws / "profiles").glob("*.yaml") if not p.stem.startswith("_"))
+
+
+def key_set() -> bool:
+    return bool(os.environ.get("YOUTUBE_API_KEY"))  # never print the value
+
+
+PRESETS = {
+    "quick": {"stages.demand": "light", "stages.formats": "light"},
+    "small": {"stages.demand": "full", "stages.formats": "full", "api_budget.per_run_units": "300",
+              "api_budget.max_searches": "2", "api_budget.max_channels_per_keyword": "3"},
+    "full": {"stages.demand": "full", "stages.formats": "full"},
+}
+
+
 def with_usage(yt: YouTube, data) -> dict:
     return {"data": data, "usage": {**yt.ledger.status(yt.run_id), "units_this_call": yt.units,
                                     "cache_hits_this_call": yt.cache_hits}}
@@ -105,9 +138,59 @@ def cmd_doctor(ws, a):
         "workspace": str(ws),
         "initialised": (ws / "profiles" / "_defaults.yaml").exists(),
         "git": shutil.which("git") is not None,
-        "youtube_api_key_set": bool(os.environ.get("YOUTUBE_API_KEY")),  # never print the value
-        "profiles": sorted(p.stem for p in (ws / "profiles").glob("*.yaml") if not p.stem.startswith("_")),
+        "youtube_api_key_set": key_set(),
+        "profiles": profile_names(ws),
     }
+
+
+def item_updated(item: Path) -> str:
+    history = item / "HISTORY.md"
+    lines = history.read_text(encoding="utf-8").splitlines() if history.exists() else []
+    stamp = lines[2][2:].split(" · ")[0] if len(lines) > 2 and lines[2].startswith("- ") else ""
+    return stamp or item.name[:10]  # folder names start with the creation date
+
+
+def item_next(ws: Path, item: Path, s: dict) -> str | None:
+    if s.get("kind") == "plan":
+        return None if latest(item, "plan") else "plan"
+    stage = next_stage(item, effective_settings(ws, item))["stage"]
+    return None if stage == "export" else stage
+
+
+def suggest(ws: Path, items: list[dict], stale_export: set[str]) -> dict:
+    def pick(action, test, reason):
+        for it in items:  # newest first
+            if test(it):
+                return {"action": action, "folder": it["folder"], "reason": reason.format(**it)}
+        return None
+
+    if not (ws / "profiles" / "_defaults.yaml").exists():
+        return {"action": "init", "folder": None, "reason": "This folder is not set up yet."}
+    if not profile_names(ws):
+        return {"action": "add_channel", "folder": None, "reason": "Add a channel before making videos."}
+    return (pick("continue", lambda it: it["status"] == "draft" and it["next_stage"],
+                 "'{title}' is waiting on the {next_stage} stage.")
+            or pick("export", lambda it: it["kind"] == "video" and not it["next_stage"] and (
+                it["status"] == "draft" or (it["status"] == "exported" and it["folder"] in stale_export)),
+                    "'{title}' has every stage done and needs a fresh export.")
+            or pick("publish", lambda it: it["status"] == "exported", "'{title}' is exported and ready to publish.")
+            or pick("review", lambda it: it["status"] == "published", "'{title}' is published and not reviewed yet.")
+            or {"action": "new_video", "folder": None, "reason": "Nothing is in progress."})
+
+
+def cmd_status(ws, a):
+    items, stale_export = [], set()
+    for item, s in iter_items(ws):
+        folder = item.relative_to(ws).as_posix()
+        if export_stale(item):
+            stale_export.add(folder)
+        items.append({"folder": folder, "title": s.get("title", ""), "channel": item.parent.name,
+                      "kind": s.get("kind", "video"), "status": status_of(item, s),
+                      "next_stage": item_next(ws, item, s), "stale": stale_stages(item),
+                      "updated": item_updated(item)})
+    items.sort(key=lambda it: it["updated"], reverse=True)
+    return {"initialised": (ws / "profiles" / "_defaults.yaml").exists(), "api_key_set": key_set(),
+            "profiles": profile_names(ws), "items": items, "suggested": suggest(ws, items, stale_export)}
 
 
 def cmd_workspace_init(ws, a):
@@ -145,6 +228,10 @@ def cmd_channel_add(ws, a):
     prof.update({"handle": a.handle, "language": a.language, "script_style": a.script_style, "niche": a.niche})
     if a.region:
         prof["region"] = a.region
+    research = "full" if key_set() else "light"  # light research needs no API key
+    for stage in ("demand", "formats"):
+        if prof["stages"].get(stage) != "off":  # music turns research off; keep that
+            prof["stages"][stage] = research
     if a.no_lookup:
         prof["channel_id"] = a.channel_id
     else:
@@ -156,8 +243,18 @@ def cmd_channel_add(ws, a):
     if not learnings.exists():
         learnings.write_text(f"# Learnings: {a.name}\n\nPost-publish findings, newest first. Research stages read this file.\n\n",
                              encoding="utf-8")
-    return {"profile": path.relative_to(ws).as_posix(), **prof,
+    return {"profile": path.relative_to(ws).as_posix(), **prof, "research_default": research,
             "git_warning": git_commit(ws, [path, learnings], f"profiles: add {a.name}")}
+
+
+def cmd_channel_set(ws, a):
+    load_profile(ws, check_name(a.name, "--name"))
+    path = profile_path(ws, a.name)
+    prof = load_yaml(path)
+    _, new = set_dotted(prof, a.key, a.value)
+    dump_yaml(path, prof)
+    return {"profile": a.name, "key": a.key, "value": new,
+            "git_warning": git_commit(ws, [path], f"profiles: set {a.name} {a.key}")}
 
 
 def cmd_video_new(ws, a):
@@ -190,7 +287,7 @@ def cmd_video_new(ws, a):
 def cmd_video_next(ws, a):
     d = item_dir(ws, a.item)
     s = effective_settings(ws, d)
-    return {"item": d.relative_to(ws).as_posix(), "next": next_stage(d, s), "settings": s}
+    return {"item": d.relative_to(ws).as_posix(), "next": next_stage(d, s), "stale": stale_stages(d), "settings": s}
 
 
 def cmd_stage_file(ws, a):
@@ -208,18 +305,23 @@ def cmd_settings_set(ws, a):
     d = item_dir(ws, a.item)
     path = d / "settings.yaml"
     s = load_yaml(path)
-    node, keys = s, a.key.split(".")
-    for key in keys[:-1]:
-        node = node.setdefault(key, {})
-    # Not YAML: `no`/`on`/dates would turn into bools/dates. Numbers stay numbers; `off` stays the string "off".
-    old, new = node.get(keys[-1]), a.value
-    for cast in (int, float):
-        try:
-            new = cast(a.value)
-            break
-        except ValueError:
-            pass
-    node[keys[-1]] = new
+    if a.preset:
+        if a.key is not None or a.value is not None:
+            raise UserError("--preset cannot be combined with --key/--value")
+        for key, value in PRESETS[a.preset].items():
+            set_dotted(s, key, value)
+        if a.preset == "full":
+            s.pop("api_budget", None)
+        dump_yaml(path, s)
+        warning = record(ws, d, f"preset {a.preset}" + (f" · {a.reason}" if a.reason else ""), [path],
+                         f"{d.parent.name}/{d.name}: preset {a.preset}")
+        eff = effective_settings(ws, d)
+        return {"item": d.relative_to(ws).as_posix(), "preset": a.preset,
+                "settings": {"stages": eff.get("stages", {}), "api_budget": eff.get("api_budget", {})},
+                "needs_api_key": a.preset != "quick" and not key_set(), "git_warning": warning}
+    if a.key is None or a.value is None or a.reason is None:
+        raise UserError("settings set needs --key, --value and --reason (or --preset)")
+    old, new = set_dotted(s, a.key, a.value)
     dump_yaml(path, s)
     warning = record(ws, d, f"settings {a.key}: {old} -> {new} · {a.reason}", [path],
                      f"{d.parent.name}/{d.name}: set {a.key}")
@@ -227,7 +329,8 @@ def cmd_settings_set(ws, a):
 
 
 def cmd_export(ws, a):
-    return export_item(ws, item_dir(ws, a.item))
+    d = item_dir(ws, a.item)
+    return {**export_item(ws, d), "stale": stale_stages(d)}
 
 
 def cmd_plan_new(ws, a):
@@ -352,6 +455,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("doctor").set_defaults(func=cmd_doctor)
     sub.add_parser("index").set_defaults(func=cmd_index)
+    sub.add_parser("status").set_defaults(func=cmd_status)
     sub.add_parser("guard-write").set_defaults(func=cmd_guard_write)  # plugin hook, not for users
 
     w = sub.add_parser("workspace").add_subparsers(dest="sub", required=True)
@@ -370,6 +474,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-lookup", action="store_true")
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_channel_add)
+    s = c.add_parser("set")
+    s.add_argument("--name", required=True)
+    s.add_argument("--key", required=True)
+    s.add_argument("--value", required=True)
+    s.set_defaults(func=cmd_channel_set)
 
     v = sub.add_parser("video").add_subparsers(dest="sub", required=True)
     s = v.add_parser("new")
@@ -395,9 +504,10 @@ def build_parser() -> argparse.ArgumentParser:
     se = sub.add_parser("settings").add_subparsers(dest="sub", required=True)
     s = se.add_parser("set")
     s.add_argument("--item", required=True)
-    s.add_argument("--key", required=True)
-    s.add_argument("--value", required=True)
-    s.add_argument("--reason", required=True)
+    s.add_argument("--key")
+    s.add_argument("--value")
+    s.add_argument("--reason")  # required with --key/--value; checked in cmd_settings_set
+    s.add_argument("--preset", choices=sorted(PRESETS))
     s.set_defaults(func=cmd_settings_set)
 
     s = sub.add_parser("export")

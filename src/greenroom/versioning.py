@@ -90,22 +90,51 @@ def status_of(item_dir: Path, settings: dict) -> str:
     return "plan" if settings.get("kind") == "plan" else "draft"
 
 
-def write_index(ws: Path) -> Path:
-    rows = []
+def iter_items(ws: Path):
+    """(item folder, its own settings.yaml) for every video and plan."""
     for top in ("videos", "plans"):
         for settings_path in sorted((ws / top).glob("*/*/settings.yaml")):
-            item = settings_path.parent
-            s = load_yaml(settings_path)
-            latest_file = item / "exports" / "LATEST"
-            export = latest_file.read_text(encoding="utf-8").strip() if latest_file.exists() else "-"
-            title = " ".join(str(s.get("title", "")).split()).replace("|", "/")  # one table row per item
-            rows.append(f"| {item.parent.name} | {item.name[:10]} | {title} | {export} | {status_of(item, s)} | "
-                        f"{s.get('youtube_url', '')} | `{item.relative_to(ws).as_posix()}` |")
+            yield settings_path.parent, load_yaml(settings_path)
+
+
+def write_index(ws: Path) -> Path:
+    rows = []
+    for item, s in iter_items(ws):
+        latest_file = item / "exports" / "LATEST"
+        export = latest_file.read_text(encoding="utf-8").strip() if latest_file.exists() else "-"
+        title = " ".join(str(s.get("title", "")).split()).replace("|", "/")  # one table row per item
+        rows.append(f"| {item.parent.name} | {item.name[:10]} | {title} | {export} | {status_of(item, s)} | "
+                    f"{s.get('youtube_url', '')} | `{item.relative_to(ws).as_posix()}` |")
     path = ws / "videos" / "INDEX.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("# Index\n\n| Channel | Date | Title | Export | Status | URL | Folder |\n"
                     "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n", encoding="utf-8")
     return path
+
+
+def stale_stages(item_dir: Path) -> list[str]:
+    """Stages whose latest version was created before the latest version of an earlier stage (source first).
+    shortcut: `created` has minute resolution, so a re-file within the same minute is not seen as newer."""
+    stale, newest = [], ""
+    for stage in ("source", *STAGE_ORDER):
+        path = latest(item_dir, stage)
+        if not path:
+            continue
+        created = str(split_front_matter(path.read_text(encoding="utf-8"))[0].get("created", ""))
+        if created < newest:
+            stale.append(stage)
+        newest = max(newest, created)
+    return stale
+
+
+def export_stale(item_dir: Path) -> bool:
+    """True when the latest export's MANIFEST does not list every current latest stage file."""
+    latest_file = item_dir / "exports" / "LATEST"
+    if not latest_file.exists():
+        return False
+    manifest = item_dir / "exports" / latest_file.read_text(encoding="utf-8").strip() / "MANIFEST.md"
+    text = manifest.read_text(encoding="utf-8") if manifest.exists() else ""
+    return any((p := latest(item_dir, stage)) and f"({p.name})" not in text for stage in ("source", *STAGE_ORDER))
 
 
 def record(ws: Path, item_dir: Path, event: str, paths: list[Path], message: str) -> str | None:

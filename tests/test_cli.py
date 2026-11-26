@@ -14,6 +14,7 @@ def run(capsys, *argv):
 @pytest.fixture
 def ws(tmp_path, monkeypatch, git_env):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
     return tmp_path
 
 
@@ -227,3 +228,103 @@ def test_ids_and_reserved_names_validated(ws, capsys, monkeypatch):
     assert run(capsys, "api", "playlist", "--run", "r1", "--id", "PL&x=1")[0] == 2
     code, out = run(capsys, "plan", "new", "--channel", "con", "--idea", "x")
     assert code == 2 and "reserved" in out["message"]
+
+
+def git_log(ws):
+    return subprocess.run(["git", "log", "--oneline"], capture_output=True, text=True, cwd=ws).stdout
+
+
+def file_draft(ws, capsys, item, stage, text="## deliverable: title.txt\nT\n"):
+    draft = ws / ".cache" / "drafts" / "d.md"
+    draft.parent.mkdir(parents=True, exist_ok=True)
+    draft.write_text(text, encoding="utf-8")
+    assert run(capsys, "stage", "file", "--item", item, "--stage", stage, "--draft", ".cache/drafts/d.md",
+               "--reason", "r")[0] == 0
+
+
+def test_status_suggestions(ws, capsys):
+    assert run(capsys, "status")[1]["suggested"]["action"] == "init"
+    run(capsys, "workspace", "init")
+    out = run(capsys, "status")[1]
+    assert out["initialised"] and not out["api_key_set"] and out["suggested"]["action"] == "add_channel"
+    add_pramod(capsys)
+    assert run(capsys, "status")[1]["suggested"] == {"action": "new_video", "folder": None,
+                                                     "reason": "Nothing is in progress."}
+    item = run(capsys, "video", "new", "--channel", "pramod", "--input", "Topic")[1]["item"]
+    code, out = run(capsys, "status")
+    assert code == 0 and out["profiles"] == ["pramod"]
+    row = out["items"][0]
+    assert row["folder"] == item and row["kind"] == "video" and row["status"] == "draft"
+    assert row["next_stage"] == "demand" and row["stale"] == [] and row["updated"]
+    assert out["suggested"]["action"] == "continue" and out["suggested"]["folder"] == item
+    for stage in ("demand", "formats", "script"):
+        run(capsys, "settings", "set", "--item", item, "--key", f"stages.{stage}", "--value", "off", "--reason", "t")
+    file_draft(ws, capsys, item, "packaging")
+    assert run(capsys, "status")[1]["suggested"]["action"] == "export"
+    run(capsys, "export", "--item", item)
+    assert run(capsys, "status")[1]["suggested"]["action"] == "publish"
+    file_draft(ws, capsys, item, "packaging")  # export no longer matches the latest stages
+    assert run(capsys, "status")[1]["suggested"] == {
+        "action": "export", "folder": item, "reason": "'Topic' has every stage done and needs a fresh export."}
+    assert "status" not in git_log(ws)  # read-only
+
+
+def test_stale_stages_in_next_and_export(ws, capsys, monkeypatch):
+    stamps = iter(f"2026-01-0{i}T00:00" for i in range(1, 10))
+    monkeypatch.setattr("greenroom.versioning.now_stamp", lambda: next(stamps))
+    run(capsys, "workspace", "init")
+    add_pramod(capsys)
+    item = run(capsys, "video", "new", "--channel", "pramod", "--input", "Topic")[1]["item"]
+    file_draft(ws, capsys, item, "packaging")
+    assert run(capsys, "video", "next", "--item", item)[1]["stale"] == []
+    file_draft(ws, capsys, item, "demand", "notes\n")  # an earlier stage changed after packaging
+    assert run(capsys, "video", "next", "--item", item)[1]["stale"] == ["packaging"]
+    code, exp = run(capsys, "export", "--item", item)
+    assert code == 0 and exp["stale"] == ["packaging"]
+    assert run(capsys, "status")[1]["items"][0]["stale"] == ["packaging"]
+
+
+def test_channel_add_research_default(ws, capsys, monkeypatch):
+    run(capsys, "workspace", "init")
+    code, out = run(capsys, "channel", "add", "--name", "edu", "--handle", "@e", "--type", "educational",
+                    "--niche", "AI", "--no-lookup")
+    assert code == 0 and out["research_default"] == "light" and out["stages"]["formats"] == "light"
+    monkeypatch.setenv("YOUTUBE_API_KEY", "K")
+    _, out = add_pramod(capsys)
+    assert out["research_default"] == "full" and out["stages"]["demand"] == "full"
+    _, out = run(capsys, "channel", "add", "--name", "song", "--handle", "@s", "--type", "music",
+                 "--niche", "m", "--no-lookup")
+    assert out["stages"]["demand"] == "off"  # research stays off for music
+
+
+def test_channel_set(ws, capsys):
+    run(capsys, "workspace", "init")
+    add_pramod(capsys)
+    code, out = run(capsys, "channel", "set", "--name", "pramod", "--key", "api_budget.max_searches", "--value", "3")
+    assert code == 0 and out["profile"] == "pramod" and out["value"] == 3
+    code, out = run(capsys, "channel", "set", "--name", "pramod", "--key", "stages.cta", "--value", "no")
+    assert out["value"] == "no"
+    prof = (ws / "profiles" / "pramod.yaml").read_text(encoding="utf-8")
+    assert "max_searches: 3" in prof and "cta: 'no'" in prof
+    assert "profiles: set pramod stages.cta" in git_log(ws)
+    assert run(capsys, "channel", "set", "--name", "../x", "--key", "k", "--value", "v")[0] == 2
+    assert run(capsys, "channel", "set", "--name", "ghost", "--key", "k", "--value", "v")[0] == 2
+
+
+def test_settings_preset(ws, capsys):
+    run(capsys, "workspace", "init")
+    add_pramod(capsys)
+    item = run(capsys, "video", "new", "--channel", "pramod", "--input", "Topic")[1]["item"]
+    code, out = run(capsys, "settings", "set", "--item", item, "--preset", "small")
+    assert code == 0 and out["item"] == item and out["preset"] == "small" and out["needs_api_key"] is True
+    assert out["settings"]["stages"]["demand"] == "full"
+    assert out["settings"]["api_budget"]["per_run_units"] == 300
+    assert out["settings"]["api_budget"]["max_channels_per_keyword"] == 3
+    _, out = run(capsys, "settings", "set", "--item", item, "--preset", "full")
+    assert out["settings"]["api_budget"]["per_run_units"] == 1500  # item override removed
+    _, out = run(capsys, "settings", "set", "--item", item, "--preset", "quick")
+    assert out["settings"]["stages"]["formats"] == "light" and out["needs_api_key"] is False
+    assert f"{item.split('/', 1)[1]}: preset quick" in git_log(ws)
+    assert run(capsys, "settings", "set", "--item", item, "--preset", "quick", "--key", "k", "--value", "v")[0] == 2
+    assert run(capsys, "settings", "set", "--item", item, "--key", "k", "--value", "v")[0] == 2  # no --reason
+    assert run(capsys, "settings", "set", "--item", item, "--preset", "huge")[0] == 2

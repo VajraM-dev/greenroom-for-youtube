@@ -78,6 +78,7 @@ const errors = results.filter(r => r && r.status === 'api_error').map(r => r.mes
 
 phase('Synthesize')
 let summary = null
+let basedOn = []
 if (ok.length > 0) {
   const synth = await agent(
     `You are the greenroom researcher (stage ${A.stage}, depth full, mode synthesize). Read ${SKILL} and follow its ` +
@@ -86,10 +87,12 @@ if (ok.length > 0) {
     `${A.item}/stages/00-source.v*.md` + (A.stage === 'formats' ? ` and 01-demand.v*.md` : '') +
     `, profiles/${A.channel}-learnings.md if present. Write the stage draft to ${A.draft_path}. ` +
     (unresearched.length ? `Note in the draft that these keywords were not researched: ${unresearched.join(', ')}. ` : '') +
-    `Return a summary under 150 words.`,
-    { label: 'synthesize', phase: 'Synthesize', agentType: 'greenroom:research-synth', schema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] } },
+    `Return "summary": 2–4 plain sentences for the creator (verdict, recommended angle, why) with no paths, file names or API units, ` +
+    `and "based_on": the stage file names you used (like 00-source.v1.md).`,
+    { label: 'synthesize', phase: 'Synthesize', agentType: 'greenroom:research-synth', schema: { type: 'object', properties: { summary: { type: 'string' }, based_on: { type: 'array', items: { type: 'string' } } }, required: ['summary'] } },
   )
   summary = synth && synth.summary
+  basedOn = (synth && synth.based_on) || []
 }
 
-return { draft_path: summary ? A.draft_path : null, summary, keywords, unresearched, budget_exceeded: budgetExceeded, errors }
+return { draft_path: summary ? A.draft_path : null, summary, based_on: basedOn, keywords, unresearched, budget_exceeded: budgetExceeded, errors }

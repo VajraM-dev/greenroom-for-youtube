@@ -1,0 +1,8 @@
+{
+  "name": "yt-studio",
+  "version": "0.1.0",
+  "description": "Research-driven YouTube packaging: demand checks, title/thumbnail formats, hooks, teleprompter scripts, versioned publish packages, and course/series planning.",
+  "author": { "name": "Prathamesh Kulkarni" },
+  "license": "MIT",
+  "keywords": ["youtube", "content", "packaging", "research"]
+}

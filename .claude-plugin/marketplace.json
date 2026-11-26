@@ -1,0 +1,11 @@
+{
+  "name": "yt-studio",
+  "owner": { "name": "Prathamesh Kulkarni" },
+  "plugins": [
+    {
+      "name": "yt-studio",
+      "source": "./",
+      "description": "Research-driven YouTube packaging and planning."
+    }
+  ]
+}

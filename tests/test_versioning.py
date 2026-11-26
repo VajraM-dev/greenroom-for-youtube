@@ -54,3 +54,9 @@ def test_next_stage_treats_yaml_false_as_off(tmp_path, git_env):
     ws, d = ws_with_item(tmp_path)
     s = {"stages": {"demand": False, "formats": None, "packaging": "light"}}
     assert next_stage(d, s) == {"stage": "packaging", "depth": "light"}
+
+
+def test_index_title_stays_on_one_row(tmp_path):
+    create_item(tmp_path, "video", "pramod", "Line one\nline | two", {"channel": "pramod"}, date="2026-11-26")
+    rows = [r for r in write_index(tmp_path).read_text(encoding="utf-8").splitlines() if "pramod" in r]
+    assert len(rows) == 1 and "Line one line / two" in rows[0]

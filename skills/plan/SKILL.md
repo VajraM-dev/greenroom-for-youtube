@@ -7,7 +7,7 @@ argument-hint: "<channel> \"<idea>\" [--ref <playlist-or-video-urls>]"
 
 Arguments: `$ARGUMENTS`
 
-CLI: `uv run --project "${CLAUDE_PLUGIN_ROOT}" ytstudio <command>` from the workspace root (JSON out; exit 3 = budget, 4 = API error). Never read `.env`.
+CLI: `uv run --project "${CLAUDE_PLUGIN_ROOT}" ytstudio <command>` from the workspace root (JSON out; exit 3 = budget, 4 = API error). Never read `.env`. Single-quote every user-supplied argument (`'<text>'`); escape a `'` inside it as `'\''`.
 
 Focus: good video concepts and how to make each one tight. Funnel/monetisation is a small section, presented as options.
 

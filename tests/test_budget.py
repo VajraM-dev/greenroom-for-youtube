@@ -1,6 +1,7 @@
 import pytest
 
 from ytstudio.budget import BudgetExceeded, Ledger
+from ytstudio.workspace import UserError
 
 B = {"per_run_units": 150, "daily_cap_units": 250, "max_searches": 10}
 
@@ -47,3 +48,17 @@ def test_persists_and_rolls_over(tmp_path):
     ledger(tmp_path).charge("r1", "search")
     assert ledger(tmp_path).status("r1")["daily_units"] == 100
     assert ledger(tmp_path, today="2026-11-27").status("r1")["daily_units"] == 0
+
+
+def test_cache_hits_per_run(tmp_path):
+    l = ledger(tmp_path)
+    l.hit("r1")
+    l.hit("r1")
+    assert (l.status("r1")["cache_hits"], l.status("r2")["cache_hits"]) == (2, 0)
+
+
+def test_corrupt_ledger_is_an_error_not_a_reset(tmp_path):
+    (tmp_path / "quota.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(UserError, match="quota.json"):
+        ledger(tmp_path).charge("r1", "search")
+    assert (tmp_path / "quota.json").read_text(encoding="utf-8") == "{not json"

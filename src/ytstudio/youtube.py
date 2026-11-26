@@ -7,6 +7,7 @@ import httpx
 
 from .budget import Ledger
 from .cache import Cache
+from .workspace import UserError
 
 BASE_URL = "https://www.googleapis.com/youtube/v3/"
 CACHE_KIND = {"search": "search", "videos": "videos", "channels": "channels", "playlistItems": "videos"}
@@ -40,6 +41,7 @@ class YouTube:
         cached = self.cache.get(CACHE_KIND[endpoint], cache_params)
         if cached is not None:
             self.cache_hits += 1
+            self.ledger.hit(self.run_id)
             return cached
         self.units += self.ledger.charge(self.run_id, endpoint)
         try:
@@ -94,7 +96,7 @@ class YouTube:
         elif handle:
             params["forHandle"] = handle if handle.startswith("@") else f"@{handle}"
         else:
-            raise ApiError({"error": "BadRequest", "message": "channel lookup needs an id or a handle"})
+            raise UserError("channel lookup needs --id or --handle")
         items = self._get("channels", params).get("items", [])
         if not items:
             raise ApiError({"error": "NotFound", "message": f"channel not found: {channel_id or handle}"})

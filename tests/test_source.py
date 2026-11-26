@@ -1,7 +1,15 @@
 import httpx
 import pytest
 
+from ytstudio import source
 from ytstudio.source import SourceError, read_input
+
+
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch):
+    """No network: every host resolves to a public address unless a test says otherwise."""
+    names = {"internal": "127.0.0.1", "example.com": "93.184.215.14"}
+    monkeypatch.setattr(source, "_addresses", lambda host: [names.get(host, host)])  # IP literals resolve to themselves
 
 PARA = "This is a long paragraph about belonging and the quiet ways a person can feel out of place among friends. " * 4
 MR = "मी निवृत्त झालो तेव्हा मला पहिल्यांदा समजले की वेळ ही सर्वात मोठी संपत्ती आहे."
@@ -42,3 +50,27 @@ def test_inline_text():
 def test_empty_input():
     with pytest.raises(SourceError):
         read_input("   ")
+
+
+def test_private_host_and_private_redirect_refused():
+    with pytest.raises(SourceError, match="non-public"):
+        read_input("http://internal/x", transport=transport())
+    hop = httpx.MockTransport(lambda req: httpx.Response(302, headers={"location": "http://169.254.169.254/latest"}))
+    with pytest.raises(SourceError, match="non-public"):
+        read_input("https://example.com/x", transport=hop)
+
+
+def test_redirect_loop_and_size_cap(monkeypatch):
+    loop = httpx.MockTransport(lambda req: httpx.Response(302, headers={"location": "/again"}))
+    with pytest.raises(SourceError, match="redirects"):
+        read_input("https://example.com/x", transport=loop)
+    monkeypatch.setattr(source, "MAX_BYTES", 100)
+    with pytest.raises(SourceError, match="larger"):
+        read_input("https://example.com/x", transport=transport())
+
+
+def test_non_text_file_refused(tmp_path):
+    p = tmp_path / "secrets.json"
+    p.write_text("{}", encoding="utf-8")
+    with pytest.raises(SourceError, match="only .md"):
+        read_input(str(p))

@@ -21,11 +21,15 @@ class Cache:
         path = self._path(kind, params)
         if not path.exists():
             return None
-        entry = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+            stored_at, body = entry["stored_at"], entry["body"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None  # corrupt or vanished entry: treat as a miss
         now = time.time() if now is None else now
-        if now - entry["stored_at"] > self.ttl_days[kind] * 86400:
+        if now - stored_at > self.ttl_days[kind] * 86400:
             return None
-        return entry["body"]
+        return body
 
     def put(self, kind: str, params: dict, body, now: float | None = None) -> None:
         path = self._path(kind, params)
@@ -33,4 +37,7 @@ class Cache:
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
         entry = {"stored_at": time.time() if now is None else now, "params": params, "body": body}
         tmp.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)  # atomic: parallel agents never read half-written files
+        try:
+            os.replace(tmp, path)  # atomic: parallel agents never read half-written files
+        except PermissionError:
+            tmp.unlink(missing_ok=True)  # Windows: another process has the target open; skip this write

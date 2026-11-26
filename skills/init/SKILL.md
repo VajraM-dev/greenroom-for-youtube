@@ -5,7 +5,7 @@ argument-hint: "[add-channel]"
 ---
 # yt-studio: init
 
-CLI: `uv run --project "${CLAUDE_PLUGIN_ROOT}" ytstudio <command>` from the workspace root. Never read or print `.env` or the API key.
+CLI: `uv run --project "${CLAUDE_PLUGIN_ROOT}" ytstudio <command>` from the workspace root. Never read or print `.env` or the API key. Single-quote every user-supplied argument (`'<text>'`); escape a `'` inside it as `'\''`.
 
 1. `ytstudio workspace init`. Report what was created. The workspace repo is local; do not add a remote.
 2. `ytstudio doctor`. If `youtube_api_key_set` is false, explain once:

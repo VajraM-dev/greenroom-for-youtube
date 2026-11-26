@@ -1,9 +1,15 @@
 """Turn a blog URL, a local Markdown file, or inline text into clean Markdown. No LLM: text stays verbatim."""
 from __future__ import annotations
 
+import ipaddress
+import socket
 from pathlib import Path
 
 import httpx
+
+MAX_BYTES = 5 * 1024 * 1024
+MAX_REDIRECTS = 5
+TEXT_SUFFIXES = {".md", ".markdown", ".txt"}
 
 
 class SourceError(Exception):
@@ -17,21 +23,55 @@ def _first_heading(text: str) -> str | None:
     return None
 
 
+def _addresses(host: str) -> list[str]:
+    return [info[4][0] for info in socket.getaddrinfo(host, None)]
+
+
+def _check_public(url: httpx.URL) -> None:
+    """Refuse non-http(s) URLs and hosts that resolve to private, loopback, link-local or reserved IPs."""
+    # shortcut: httpx resolves again when connecting (DNS rebinding window); pin the IP if this ever fetches for others.
+    if url.scheme not in ("http", "https") or not url.host:
+        raise SourceError(f"refusing to fetch {url}")
+    try:
+        ips = [ipaddress.ip_address(a.split("%")[0]) for a in _addresses(url.host)]
+    except (OSError, ValueError) as exc:
+        raise SourceError(f"could not resolve {url.host}: {exc}") from None
+    if not ips or not all(ip.is_global for ip in ips):
+        raise SourceError(f"refusing to fetch {url}: host resolves to a non-public address")
+
+
+def _get(url: str, transport=None) -> str:
+    current = httpx.URL(url)
+    with httpx.Client(follow_redirects=False, timeout=30, headers={"User-Agent": "yt-studio/0.1"}, transport=transport) as client:
+        for _ in range(MAX_REDIRECTS + 1):
+            _check_public(current)
+            with client.stream("GET", current) as resp:
+                if resp.is_redirect:
+                    current = current.join(resp.headers["location"])
+                    continue
+                if resp.status_code != 200:
+                    raise SourceError(f"GET {url} -> HTTP {resp.status_code}")
+                body = bytearray()
+                for chunk in resp.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BYTES:
+                        raise SourceError(f"{url} is larger than {MAX_BYTES // (1024 * 1024)} MB; save the post as a .md file")
+                return body.decode(resp.encoding or "utf-8", errors="replace")
+    raise SourceError(f"{url}: more than {MAX_REDIRECTS} redirects")
+
+
 def fetch_url(url: str, transport=None) -> dict:
     import trafilatura  # heavy (lxml stack); only URL inputs need it
 
     try:
-        with httpx.Client(follow_redirects=True, timeout=30, headers={"User-Agent": "yt-studio/0.1"}, transport=transport) as client:
-            resp = client.get(url)
+        html = _get(url, transport)
     except httpx.HTTPError as exc:
         raise SourceError(f"could not fetch {url}: {exc}") from None
-    if resp.status_code != 200:
-        raise SourceError(f"GET {url} -> HTTP {resp.status_code}")
-    markdown = trafilatura.extract(resp.text, output_format="markdown", include_comments=False,
+    markdown = trafilatura.extract(html, output_format="markdown", include_comments=False,
                                    include_tables=True, favor_recall=True)
     if not markdown:
         raise SourceError(f"could not extract article text from {url}; save the post as a .md file and pass its path")
-    meta = trafilatura.extract_metadata(resp.text)
+    meta = trafilatura.extract_metadata(html)
     title = meta.title if meta and meta.title else url.rstrip("/").rsplit("/", 1)[-1]
     return {"title": title, "markdown": markdown, "origin": url}
 
@@ -44,6 +84,8 @@ def read_input(value: str, transport=None) -> dict:
         return fetch_url(value, transport)
     path = Path(value)
     if path.is_file():
+        if path.suffix.lower() not in TEXT_SUFFIXES:
+            raise SourceError(f"only .md, .markdown or .txt files can be read: {path}")
         text = path.read_text(encoding="utf-8")
         return {"title": _first_heading(text) or path.stem, "markdown": text, "origin": str(path)}
     return {"title": value.splitlines()[0][:80], "markdown": value, "origin": "inline"}

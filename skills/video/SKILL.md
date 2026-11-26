@@ -15,6 +15,8 @@ Every call prints one JSON object. Exit codes: 0 ok · 2 input error (show the m
 
 Never write stage files, exports, HISTORY or INDEX yourself — always file drafts through the CLI. Never read `.env`.
 
+Single-quote every user-supplied argument (`'<text>'`); escape a `'` inside it as `'\''`.
+
 ## Before anything
 Run `ytstudio doctor`. If `initialised` is false, tell the user to run `/yt-studio:init` and stop.
 
@@ -32,14 +34,14 @@ Default folder: the most recent `draft` row in `videos/INDEX.md` (ask if ambiguo
 
    | Stage | Depth | How |
    |---|---|---|
-   | demand, formats | light | `Agent` subagent_type `yt-studio:researcher`, prompt: folder, stage, `depth: light`, draft path |
+   | demand, formats | light | `Agent` subagent_type `yt-studio:research-synth`, prompt: folder, stage, `depth: light`, draft path |
    | demand, formats | full | **Research fan-out** below |
    | packaging, cta | any | `Agent` subagent_type `yt-studio:packager`, prompt: folder, stage, draft path |
    | script | any | `Agent` subagent_type `yt-studio:scripter`, prompt: folder, draft path |
 
-5. File it: `ytstudio stage file --item <folder> --stage <stage> --draft <draft> --reason '<reason>' --based-on <names the agent listed> --api-units <units>`. Reason for a first run: `initial (<depth>)`.
-6. For research stages, run `ytstudio api usage --run '<run_id>' --item <folder>` and show:
-   `API: <run_units> / <per_run_units> run · <daily_units> / <daily_cap_units> today · cache hits: <n>`
+5. For full-depth research stages, run `ytstudio api usage --run '<run_id>' --item <folder>` and show:
+   `API: <run_units> / <per_run_units> run · <daily_units> / <daily_cap_units> today · cache hits: <cache_hits>`
+6. File it: `ytstudio stage file --item <folder> --stage <stage> --draft <draft> --reason '<reason>' --based-on <names the agent listed> --api-units <run_units>`. `<run_units>` is `usage.run_units` from step 5; use `0` for every other stage. Reason for a first run: `initial (<depth>)`.
 7. Show the agent's summary and the filed path, then ask with AskUserQuestion: **Approve** (next stage) · **Request changes** (collect feedback → **rerun**) · **Skip this stage** · **Stop here**.
    - Skip: `ytstudio settings set --item <folder> --key stages.<stage> --value off --reason 'user skipped'`.
    - Stop: say how to resume (`/yt-studio:video run <folder>`).
@@ -50,12 +52,12 @@ Read `max_searches` from `settings.api_budget`. Call the **Workflow** tool with
 `args: {plugin_root: "${CLAUDE_PLUGIN_ROOT}", item, channel, stage, run_id, max_searches, draft_path}`.
 Running this workflow is part of this command; the user opted in by invoking it.
 
-If the Workflow tool is unavailable or the call is refused, do the same with Agents (read `${CLAUDE_PLUGIN_ROOT}/workflows/research.js` and reuse its three prompts verbatim): one `yt-studio:researcher` Agent for seed; then one `yt-studio:researcher` Agent per keyword, all in a single message so they run in parallel; then one for synthesize. Collect the same result shape.
+If the Workflow tool is unavailable or the call is refused, do the same with Agents (read `${CLAUDE_PLUGIN_ROOT}/workflows/research.js` and reuse its three prompts and result paths verbatim): one `yt-studio:research-synth` Agent for seed; drop keywords that are empty, over 100 characters, contain a line break, or repeat; then one `yt-studio:researcher` Agent per keyword, all in a single message so they run in parallel; then one `yt-studio:research-synth` Agent for synthesize. Never give seed or synthesize to `yt-studio:researcher`: it has Bash, and those modes read untrusted text. Collect the same result shape.
 
 ### Budget pause
 If the result has `budget_exceeded: true` (or a CLI call exits 3), stop and ask with AskUserQuestion, showing the usage line and the unresearched keywords:
 - **Raise the budget** → ask for the new per-run limit; `ytstudio settings set --item <folder> --key api_budget.per_run_units --value <n> --reason 'user raised budget'`; rerun the fan-out with the same `run_id` and `keywords: <unresearched>`.
-- **Use the browser** → rerun the fan-out with Agents only, adding `browser: true` to each keyword prompt and no CLI call.
+- **Use the browser** → rerun the fan-out with Agents only, adding `browser: true` to each keyword prompt (same result paths) and no CLI call.
 - **Stop** → if a draft exists, file it (the draft lists unresearched keywords); otherwise leave the stage pending.
 If the daily cap was the limit, say that raising per-run will not help until midnight Pacific.
 

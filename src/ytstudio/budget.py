@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pendulum
 from filelock import FileLock
+
+from .workspace import UserError
 
 COSTS = {"search": 100, "videos": 1, "channels": 1, "playlistItems": 1}
 
@@ -33,13 +36,19 @@ class Ledger:
 
     def _load(self) -> dict:
         today = self._today or pacific_today()
-        data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        except ValueError:
+            # Never reset silently: that would forget today's spend and let runs exceed the daily cap.
+            raise UserError(f"{self.path} is corrupt; fix the JSON or delete the file (deleting forgets today's API spend)") from None
         if data.get("date") != today:
             data = {"date": today, "daily_units": 0, "runs": {}}
         return data
 
     def _save(self, data: dict) -> None:
-        self.path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp = self.path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        os.replace(tmp, self.path)  # atomic: a crash mid-write never leaves a corrupt ledger
 
     def _status(self, data: dict, run_id: str) -> dict:
         run = data["runs"].get(run_id, {"units": 0, "searches": 0})
@@ -48,11 +57,20 @@ class Ledger:
             "run_units": run["units"], "per_run_units": self.per_run,
             "run_searches": run["searches"], "max_searches": self.max_searches,
             "daily_units": data["daily_units"], "daily_cap_units": self.daily_cap,
+            "cache_hits": run.get("cache_hits", 0),
         }
 
     def status(self, run_id: str) -> dict:
         with self.lock:
             return self._status(self._load(), run_id)
+
+    def hit(self, run_id: str) -> None:
+        """Count one cache hit for the run (free, but shown in `api usage`)."""
+        with self.lock:
+            data = self._load()
+            run = data["runs"].setdefault(run_id, {"units": 0, "searches": 0})
+            run["cache_hits"] = run.get("cache_hits", 0) + 1
+            self._save(data)
 
     def charge(self, run_id: str, endpoint: str) -> int:
         """Reserve units for one call; raise BudgetExceeded (spending nothing) if any cap would be crossed."""

@@ -1,5 +1,5 @@
 """ytstudio CLI. Every command prints one JSON object.
-Exit codes: 0 ok, 2 user/input error, 3 API budget exceeded, 4 API error."""
+Exit codes: 0 ok, 1 unexpected error, 2 user/input error, 3 API budget exceeded, 4 API error."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +12,6 @@ import sys
 from pathlib import Path
 
 import pendulum
-import yaml
 
 from . import TEMPLATES
 from .budget import BudgetExceeded, Ledger
@@ -33,10 +32,16 @@ PROFILE_KEYS = ("channel_id", "handle", "type", "language", "script_style", "reg
 # ---------- helpers ----------
 
 def item_dir(ws: Path, value: str) -> Path:
-    d = ws / value  # an absolute value replaces ws
-    if not (d / "settings.yaml").exists():
+    d = (ws / value).resolve()  # an absolute value replaces ws
+    if not d.is_relative_to(ws.resolve()) or not (d / "settings.yaml").exists():
         raise UserError(f"not a video/plan folder: {value}")
     return d
+
+
+def check_name(value: str, flag: str) -> str:
+    if not re.fullmatch(r"[a-z0-9-]+", value):
+        raise UserError(f"{flag} must use lowercase letters, digits and hyphens")
+    return value
 
 
 def video_id(url: str) -> str:
@@ -72,7 +77,7 @@ def youtube_for(ws: Path, run: str, s: dict) -> YouTube:
 
 def with_usage(yt: YouTube, data) -> dict:
     return {"data": data, "usage": {**yt.ledger.status(yt.run_id), "units_this_call": yt.units,
-                                    "cache_hits": yt.cache_hits}}
+                                    "cache_hits_this_call": yt.cache_hits}}
 
 
 # ---------- commands ----------
@@ -103,7 +108,10 @@ def cmd_workspace_init(ws, a):
             f.write(("\n" if have else "") + "\n".join(missing) + "\n")
         created.append(".gitignore")
     if not (ws / ".git").exists():
-        subprocess.run(["git", "init", "-q", str(ws)], check=True)
+        try:
+            subprocess.run(["git", "init", "-q", str(ws)], check=True, capture_output=True)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise UserError(f"git init failed ({exc}); install git and rerun `ytstudio workspace init`") from None
         created.append(".git")
     index = write_index(ws)
     return {"workspace": str(ws), "created": created,
@@ -111,8 +119,7 @@ def cmd_workspace_init(ws, a):
 
 
 def cmd_channel_add(ws, a):
-    if not re.fullmatch(r"[a-z0-9-]+", a.name):
-        raise UserError("--name must use lowercase letters, digits and hyphens")
+    check_name(a.name, "--name")
     path = profile_path(ws, a.name)
     if path.exists() and not a.force:
         raise UserError(f"profile exists: {path} (use --force to replace)")
@@ -136,7 +143,7 @@ def cmd_channel_add(ws, a):
 
 
 def cmd_video_new(ws, a):
-    prof = load_profile(ws, a.channel)
+    prof = load_profile(ws, check_name(a.channel, "--channel"))
     settings = {k: prof[k] for k in PROFILE_KEYS if k in prof}
     settings["channel"] = a.channel
     if a.from_plan:
@@ -183,9 +190,14 @@ def cmd_settings_set(ws, a):
     node, keys = s, a.key.split(".")
     for key in keys[:-1]:
         node = node.setdefault(key, {})
-    old, new = node.get(keys[-1]), yaml.safe_load(a.value)
-    if new is False:
-        new = "off"  # bare `off` parses as False in YAML 1.1
+    # Not YAML: `no`/`on`/dates would turn into bools/dates. Numbers stay numbers; `off` stays the string "off".
+    old, new = node.get(keys[-1]), a.value
+    for cast in (int, float):
+        try:
+            new = cast(a.value)
+            break
+        except ValueError:
+            pass
     node[keys[-1]] = new
     dump_yaml(path, s)
     warning = record(ws, d, f"settings {a.key}: {old} -> {new} · {a.reason}", [path],
@@ -198,7 +210,7 @@ def cmd_export(ws, a):
 
 
 def cmd_plan_new(ws, a):
-    prof = load_profile(ws, a.channel)
+    prof = load_profile(ws, check_name(a.channel, "--channel"))
     settings = {k: prof[k] for k in PROFILE_KEYS if k in prof}
     settings.update({"channel": a.channel, "idea": a.idea})
     d = create_item(ws, "plan", a.channel, a.idea, settings)
@@ -234,7 +246,7 @@ def cmd_review(ws, a):
 
 
 def cmd_learnings_add(ws, a):
-    path = ws / "profiles" / f"{a.channel}-learnings.md"
+    path = ws / "profiles" / f"{check_name(a.channel, '--channel')}-learnings.md"
     if not path.exists():
         raise UserError(f"no learnings file for {a.channel}; run `ytstudio channel add` first")
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -264,13 +276,27 @@ def cmd_api(ws, a):
         data = channel_outliers(yt, a.id)
     else:  # playlist
         data = playlist_report(yt, a.id)
-    return with_usage(yt, data)
+    out = with_usage(yt, data)
+    if getattr(a, "out", None):
+        # The research agent has Bash; it gets only this summary, never the untrusted titles in the file.
+        path = (ws / a.out).resolve()
+        if not path.is_relative_to((ws / ".cache").resolve()):
+            raise UserError(f"--out must be inside .cache/: {a.out}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"out": a.out, "videos": len(data["videos"]), "usage": out["usage"]}
+    return out
 
 
 # ---------- parser ----------
 
+class JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message):  # subparsers inherit this class, so every usage error becomes JSON, exit 2
+        raise UserError(f"{self.prog}: {message}")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ytstudio")
+    p = JsonArgumentParser(prog="ytstudio")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("doctor").set_defaults(func=cmd_doctor)
@@ -356,12 +382,14 @@ def build_parser() -> argparse.ArgumentParser:
             s.add_argument("--region")
         if name == "keyword":
             s.add_argument("--max-channels", type=int)
+            s.add_argument("--out", help="write the full result here; print only a summary")
         if name == "videos":
             s.add_argument("--ids", nargs="+", required=True)
-        if name in ("channel", "channel-outliers", "playlist"):
-            s.add_argument("--id")
         if name == "channel":
+            s.add_argument("--id")
             s.add_argument("--handle")
+        if name in ("channel-outliers", "playlist"):
+            s.add_argument("--id", required=True)
     return p
 
 
@@ -373,9 +401,9 @@ def emit(obj, code: int) -> int:
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")  # Devanagari on Windows consoles
-    args = build_parser().parse_args(argv)
     ws = Path.cwd()
     try:
+        args = build_parser().parse_args(argv)
         return emit(args.func(ws, args), 0)
     except (UserError, SourceError) as exc:
         return emit({"error": "UserError", "message": str(exc)}, 2)
@@ -383,3 +411,5 @@ def main(argv: list[str] | None = None) -> int:
         return emit(exc.detail, 3)
     except ApiError as exc:
         return emit(exc.detail, 4)
+    except Exception as exc:  # still one JSON object, never a traceback
+        return emit({"error": type(exc).__name__, "message": str(exc)}, 1)

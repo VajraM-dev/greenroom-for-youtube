@@ -3,6 +3,7 @@ import pytest
 
 from ytstudio.budget import BudgetExceeded, Ledger
 from ytstudio.cache import Cache
+from ytstudio.workspace import UserError
 from ytstudio.youtube import ApiError, YouTube
 
 BUDGET = {"per_run_units": 1000, "daily_cap_units": 5000, "max_searches": 10}
@@ -31,6 +32,7 @@ def test_search_parses_and_caches(tmp_path):
     second = yt.search("x", language="mr")
     assert first == second == [{"video_id": "vid00000001", "channel_id": "UC1", "title": "T", "channel_title": "C"}]
     assert len(calls) == 1 and yt.units == 100 and yt.cache_hits == 1
+    assert yt.ledger.status("run1")["cache_hits"] == 1
 
 
 def test_budget_refused_before_http(tmp_path):
@@ -103,3 +105,11 @@ def test_missing_key(tmp_path, monkeypatch):
     with pytest.raises(ApiError) as e:
         YouTube(Ledger(tmp_path / "q.json", BUDGET), Cache(tmp_path, TTL), "r")
     assert e.value.detail["error"] == "MissingKey"
+
+
+def test_channel_without_id_or_handle_is_user_error(tmp_path):
+    def handler(req):
+        raise AssertionError("must not call the API")
+
+    with pytest.raises(UserError):
+        make(tmp_path, handler).channel()

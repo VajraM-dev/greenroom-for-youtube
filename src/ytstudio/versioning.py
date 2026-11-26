@@ -88,7 +88,7 @@ def write_index(ws: Path) -> Path:
             s = load_yaml(settings_path)
             latest_file = item / "exports" / "LATEST"
             export = latest_file.read_text(encoding="utf-8").strip() if latest_file.exists() else "-"
-            title = str(s.get("title", "")).replace("|", "/")
+            title = " ".join(str(s.get("title", "")).split()).replace("|", "/")  # one table row per item
             rows.append(f"| {item.parent.name} | {item.name[:10]} | {title} | {export} | {status_of(item, s)} | "
                         f"{s.get('youtube_url', '')} | `{item.relative_to(ws).as_posix()}` |")
     path = ws / "videos" / "INDEX.md"

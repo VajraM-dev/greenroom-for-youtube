@@ -22,3 +22,19 @@ def test_key_ignores_param_order(tmp_path):
     cache = make(tmp_path)
     cache.put("search", {"a": 1, "b": 2}, {"ok": True})
     assert cache.get("search", {"b": 2, "a": 1}) == {"ok": True}
+
+
+def test_corrupt_entry_is_a_miss(tmp_path):
+    cache = make(tmp_path)
+    cache.put("search", {"q": "a"}, {"ok": True})
+    cache._path("search", {"q": "a"}).write_text('{"stored_at": 1', encoding="utf-8")
+    assert cache.get("search", {"q": "a"}) is None
+
+
+def test_locked_target_skips_write(tmp_path, monkeypatch):
+    def locked(src, dst):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("ytstudio.cache.os.replace", locked)
+    make(tmp_path).put("search", {"q": "a"}, {"ok": True})  # must not raise
+    assert not list(tmp_path.rglob("*.tmp"))

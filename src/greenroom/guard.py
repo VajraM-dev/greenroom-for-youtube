@@ -15,24 +15,25 @@ def _norm(path: str) -> PurePath:
 
 def write_decision(data: dict) -> str | None:
     """Return a deny reason, or None to leave the write to the normal permission flow."""
-    cwd = data.get("cwd") or os.getcwd()
+    # Only greenroom agents (which read untrusted text) are confined; the main session has Bash anyway,
+    # so for it we block only .git/ writes (git hooks/config = code execution on the next CLI commit).
+    root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()).resolve()
+    agent = str(data.get("agent_type") or "")
+    confined = agent.startswith("greenroom:") or agent in GREENROOM_AGENTS
     tool_input = data.get("tool_input") or {}
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not isinstance(target, str) or not target:
-        return "greenroom guard-write: no file_path in hook input"
+        return "greenroom guard-write: no file_path in hook input" if confined else None
     if target.startswith(("\\\\", "//")) or PureWindowsPath(target).drive.startswith("\\\\"):
         return f"greenroom: refusing a network path: {target}"  # don't resolve it (SMB lookup)
-    root = Path(cwd).resolve()
     path = (root / target).resolve()
     try:
-        rel = _norm(str(path)).relative_to(_norm(str(root)))
+        parts = tuple(p.lower() for p in _norm(str(path)).relative_to(_norm(str(root))).parts)
     except ValueError:
-        return f"greenroom: refusing a write outside the project ({root}): {target}"
-    parts = tuple(p.lower() for p in rel.parts)
-    if ".git" in parts or ".claude" in parts or (parts and parts[-1] == "claude.md") or parts[:1] == ("profiles",):
-        return f"greenroom: refusing a write to a protected path (.git/, .claude/, CLAUDE.md, profiles/): {target}"
-    agent = str(data.get("agent_type") or "")
-    if (agent.startswith("greenroom:") or agent in GREENROOM_AGENTS) and parts[:1] != (".cache",):
+        return f"greenroom agent {agent} may only write under .cache/: {target}" if confined else None
+    if ".git" in parts:
+        return f"greenroom: refusing a write inside .git/: {target}"
+    if confined and parts[:1] != (".cache",):
         return f"greenroom agent {agent} may only write under .cache/: {target}"
     return None
 

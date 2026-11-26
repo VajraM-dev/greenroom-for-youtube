@@ -44,7 +44,7 @@ The plugin runs its CLI through Bash. To skip the prompt for it, allow only that
 ```
 Narrower: replace the `*` after `--project` with the plugin path exactly as Claude sends it (quotes included), e.g. `Bash(uv run --project "C:/Users/me/.claude/plugins/cache/greenroom/greenroom/0.1.0" greenroom *)`; the first permission prompt shows the exact text. Do **not** allow `Bash(uv run:*)` or `Bash(uv run *)`: `uv run` executes any program, so that rule approves arbitrary commands.
 
-A bundled hook (`hooks/hooks.json`) checks every Write/Edit: it blocks writes to `.git/`, `.claude/`, `CLAUDE.md`, `profiles/` and outside the project, and limits greenroom's agents to `.cache/`.
+A bundled hook (`hooks/hooks.json`) checks every Write/Edit: greenroom's own agents (which read untrusted blog text and YouTube titles) may write only under `.cache/`, and no one may write inside `.git/`. Other writes go through your normal permission prompts.
 
 ## Use
 ```

@@ -18,7 +18,7 @@ from . import TEMPLATES
 from .budget import BudgetExceeded, Ledger
 from .cache import Cache
 from .export import export_item
-from .outliers import channel_outliers, keyword_research, playlist_report
+from .outliers import channel_outliers, keyword_research, playlist_report, ratio
 from .source import SourceError, read_input
 from .versioning import (STAGE_PREFIX, file_stage, git_commit, latest, next_stage, now_stamp, record,
                          split_front_matter, write_index)
@@ -33,8 +33,7 @@ PROFILE_KEYS = ("channel_id", "handle", "type", "language", "script_style", "reg
 # ---------- helpers ----------
 
 def item_dir(ws: Path, value: str) -> Path:
-    path = Path(value)
-    d = path if path.is_absolute() else ws / path
+    d = ws / value  # an absolute value replaces ws
     if not (d / "settings.yaml").exists():
         raise UserError(f"not a video/plan folder: {value}")
     return d
@@ -63,18 +62,17 @@ def settings_for(ws: Path, item: Path | None) -> dict:
     return s
 
 
-def ledger_for(ws: Path, item: Path | None) -> Ledger:
-    return Ledger(ws / ".cache" / "quota.json", settings_for(ws, item)["api_budget"])
+def ledger_for(ws: Path, s: dict) -> Ledger:
+    return Ledger(ws / ".cache" / "quota.json", s["api_budget"])
 
 
-def youtube_for(ws: Path, run: str, item: Path | None) -> tuple[YouTube, Ledger]:
-    ledger = ledger_for(ws, item)
-    cache = Cache(ws / ".cache" / "api", settings_for(ws, item)["cache_ttl_days"])
-    return YouTube(ledger, cache, run), ledger
+def youtube_for(ws: Path, run: str, s: dict) -> YouTube:
+    return YouTube(ledger_for(ws, s), Cache(ws / ".cache" / "api", s["cache_ttl_days"]), run)
 
 
-def with_usage(yt: YouTube, ledger: Ledger, run: str, data) -> dict:
-    return {"data": data, "usage": {**ledger.status(run), "units_this_call": yt.units, "cache_hits": yt.cache_hits}}
+def with_usage(yt: YouTube, data) -> dict:
+    return {"data": data, "usage": {**yt.ledger.status(yt.run_id), "units_this_call": yt.units,
+                                    "cache_hits": yt.cache_hits}}
 
 
 # ---------- commands ----------
@@ -125,7 +123,7 @@ def cmd_channel_add(ws, a):
     if a.no_lookup:
         prof["channel_id"] = a.channel_id
     else:
-        yt, _ = youtube_for(ws, "channel-add", None)
+        yt = youtube_for(ws, "channel-add", settings_for(ws, None))
         ch = yt.channel(handle=a.handle)
         prof["channel_id"], prof["channel_title"] = ch["channel_id"], ch["title"]
     dump_yaml(path, prof)
@@ -214,9 +212,8 @@ def cmd_index(ws, a):
 
 def cmd_review(ws, a):
     d = item_dir(ws, a.item)
-    s = effective_settings(ws, d)
-    run = f"review:{d.name}"
-    yt, ledger = youtube_for(ws, run, d)
+    s = settings_for(ws, d)
+    yt = youtube_for(ws, f"review:{d.name}", s)
     stats = yt.videos([video_id(a.url)])
     if not stats:
         raise UserError(f"video not found or private: {a.url}")
@@ -228,9 +225,9 @@ def cmd_review(ws, a):
         dump_yaml(d / "settings.yaml", raw)
         record(ws, d, f"published at {a.url}", [d / "settings.yaml"], f"{d.parent.name}/{d.name}: published")
     days = pendulum.parse(v["published_at"]).diff(pendulum.now()).in_days() if v.get("published_at") else None
-    return with_usage(yt, ledger, run, {
+    return with_usage(yt, {
         "video": v, "days_since_publish": days, "channel_baseline_median_views": base,
-        "outlier_ratio": round(v["views"] / base, 2) if base else None,
+        "outlier_ratio": ratio(v["views"], base),
         "like_rate": round(v["likes"] / v["views"], 4) if v["views"] else None,
         "comment_rate": round(v["comments"] / v["views"], 4) if v["views"] else None,
     })
@@ -248,15 +245,14 @@ def cmd_learnings_add(ws, a):
 
 
 def cmd_api(ws, a):
-    d = item_dir(ws, a.item) if a.item else None
+    s = settings_for(ws, item_dir(ws, a.item) if a.item else None)
     if a.api_cmd == "usage":
-        return {"data": None, "usage": ledger_for(ws, d).status(a.run)}
-    yt, ledger = youtube_for(ws, a.run, d)
-    s = effective_settings(ws, d) if d else {}
+        return {"data": None, "usage": ledger_for(ws, s).status(a.run)}
+    yt = youtube_for(ws, a.run, s)
     language = getattr(a, "language", None) or s.get("language")
     region = getattr(a, "region", None) or s.get("region")
     if a.api_cmd == "keyword":
-        max_channels = a.max_channels or settings_for(ws, d)["api_budget"].get("max_channels_per_keyword", 5)
+        max_channels = a.max_channels or s["api_budget"].get("max_channels_per_keyword", 5)
         data = keyword_research(yt, a.q, language=language, region=region, max_channels=max_channels)
     elif a.api_cmd == "search":
         data = yt.search(a.q, language=language, region=region)
@@ -268,7 +264,7 @@ def cmd_api(ws, a):
         data = channel_outliers(yt, a.id)
     else:  # playlist
         data = playlist_report(yt, a.id)
-    return with_usage(yt, ledger, a.run, data)
+    return with_usage(yt, data)
 
 
 # ---------- parser ----------

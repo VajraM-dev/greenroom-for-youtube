@@ -9,8 +9,12 @@ def baseline(videos: list[dict]) -> float:
     return float(median(views)) if views else 0.0
 
 
+def ratio(views: int, base: float) -> float | None:
+    return round(views / base, 2) if base else None
+
+
 def score(videos: list[dict], base: float) -> list[dict]:
-    scored = [{**v, "outlier_ratio": round(v["views"] / base, 2) if base else None} for v in videos]
+    scored = [{**v, "outlier_ratio": ratio(v["views"], base)} for v in videos]
     return sorted(scored, key=lambda v: v["outlier_ratio"] or 0, reverse=True)
 
 
@@ -32,14 +36,11 @@ def keyword_research(yt, q: str, language: str | None = None, region: str | None
     """Search once (100 units), then judge results against their own channels (~3 units per channel)."""
     hits = yt.search(q, max_results=max_results, language=language, region=region)
     vids = yt.videos([h["video_id"] for h in hits])
-    channels: list[str] = []
-    for v in sorted(vids, key=lambda v: v["views"], reverse=True):
-        if v["channel_id"] not in channels:
-            channels.append(v["channel_id"])
+    channels = list(dict.fromkeys(v["channel_id"] for v in sorted(vids, key=lambda v: v["views"], reverse=True)))
     reports = {cid: channel_outliers(yt, cid, min_ratio=min_ratio) for cid in channels[:max_channels]}
     for v in vids:
         base = reports[v["channel_id"]]["baseline_median_views"] if v["channel_id"] in reports else 0
-        v["outlier_ratio"] = round(v["views"] / base, 2) if base else None
+        v["outlier_ratio"] = ratio(v["views"], base)
     return {
         "query": q,
         "videos": sorted(vids, key=lambda v: v["outlier_ratio"] or 0, reverse=True),

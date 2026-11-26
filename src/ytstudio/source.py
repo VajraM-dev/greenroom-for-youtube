@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import httpx
-import trafilatura
 
 
 class SourceError(Exception):
@@ -19,6 +18,8 @@ def _first_heading(text: str) -> str | None:
 
 
 def fetch_url(url: str, transport=None) -> dict:
+    import trafilatura  # heavy (lxml stack); only URL inputs need it
+
     try:
         with httpx.Client(follow_redirects=True, timeout=30, headers={"User-Agent": "yt-studio/0.1"}, transport=transport) as client:
             resp = client.get(url)

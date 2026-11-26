@@ -5,12 +5,12 @@ import re
 from pathlib import Path
 
 from . import TEMPLATES
-from .versioning import latest, now_stamp, record, split_front_matter
+from .versioning import STAGE_ORDER, latest, now_stamp, record, split_front_matter
 from .workspace import UserError
 
 DELIVERABLE = re.compile(r"^## deliverable: (\S+)[ \t]*$", re.M)
 SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-MANIFEST_STAGES = ["source", "demand", "formats", "packaging", "script", "cta"]
+MANIFEST_STAGES = ["source", *STAGE_ORDER]
 EXPORT_STAGES = {"packaging", "script", "cta"}  # later stages override earlier files of the same name
 
 

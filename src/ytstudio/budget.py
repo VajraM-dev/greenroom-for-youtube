@@ -24,6 +24,7 @@ def pacific_today() -> str:
 class Ledger:
     def __init__(self, path: Path, budget: dict, today: str | None = None):
         self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(str(path) + ".lock")
         self.per_run = int(budget["per_run_units"])
         self.daily_cap = int(budget["daily_cap_units"])
@@ -50,14 +51,12 @@ class Ledger:
         }
 
     def status(self, run_id: str) -> dict:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.lock:
             return self._status(self._load(), run_id)
 
     def charge(self, run_id: str, endpoint: str) -> int:
         """Reserve units for one call; raise BudgetExceeded (spending nothing) if any cap would be crossed."""
         cost = COSTS[endpoint]
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.lock:
             data = self._load()
             run = data["runs"].setdefault(run_id, {"units": 0, "searches": 0})

@@ -39,9 +39,10 @@ if (!keywords || keywords.length === 0) {
 phase('Research')
 const results = await parallel(keywords.map((kw, i) => () => agent(
   `You are the yt-studio researcher (mode keyword). From the workspace root run exactly:\n` +
-  `${CLI} api keyword --run ${quote(A.run_id)} --item ${quote(A.item)} --q ${quote(kw)}\n` +
-  `Exit code 3 → return status "budget_exceeded". Exit code 4 → return status "api_error" with the message. ` +
-  `Exit code 0 → save the full JSON output to ${RESULTS}/${i}.json with the Write tool and return status "ok" with ` +
+  `mkdir -p ${RESULTS} && ${CLI} api keyword --run ${quote(A.run_id)} --item ${quote(A.item)} --q ${quote(kw)} > ${RESULTS}/${i}.json\n` +
+  `Exit code 3 → delete ${RESULTS}/${i}.json and return status "budget_exceeded". Exit code 4 → read the message ` +
+  `from ${RESULTS}/${i}.json, delete the file, and return status "api_error" with the message. ` +
+  `Exit code 0 → read ${RESULTS}/${i}.json and return status "ok" with ` +
   `"top": the 5 strongest outliers as "title — channel — views — ×median" plus the 2 weakest. Make no other API calls.`,
   { label: `kw:${kw}`, phase: 'Research', schema: RESULT_SCHEMA },
 )))
